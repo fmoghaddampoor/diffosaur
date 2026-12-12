@@ -112,13 +112,36 @@ d'ambiente `DIFFOSAUR_TOKEN`.
 
 ## Funzioni principali
 
+- **Stile GitHub (Primer)**: palette chiara/scura con colori canvas,
+  bordo, accento blu, verde/rosso diff e highlight di parola più forte;
+  pulsanti arrotondati 6px, header file su barra subtle con chevron di
+  collasso, statistiche +/-, occhio Viewed e menu "..." (copia path,
+  apri in VS Code, whole file, mark viewed). È un viewer: niente
+  funzioni social GitHub (approve/review/merge).
+- **Barra superiore organizzata** come GitHub "Files changed": titolo e
+  tab Diff/Commits, provider e controlli branch raggruppati, poi barra
+  impostazioni diff con riepilogo "N changed files with +X additions
+  and -Y deletions", dropdown Unified/Side-by-side, menu **Diff
+  settings** (hide whitespace, righe di contesto, vista), **Expand
+  all / Collapse all** e ricerca nel diff.
+- **Tooltip ovunque**: ogni pulsante/controllo spiega cosa fa al passaggio
+  del mouse, con scorciatoia da tastiera quando esiste; i controlli
+  disabilitati (es. Swap senza entrambi i branch) spiegano perché.
+- **Pannelli ridimensionabili**: trascina il divisore tra i pannelli
+  side-by-side (20%-80%, doppio click per 50/50; lo Swap resta centrato
+  sul divisore, con margine dai nomi branch) e il bordo della lista
+  file; la lista file si può anche collassare/espandere con « / ».
+  Rapporto split, larghezza e stato collassato della sidebar sono
+  persistenti (file locale / localStorage; mai token).
 - **Vista unificata / side-by-side** da un dropdown in toolbar
   (scorciatoie `u`/`s`); numeri di
-  riga vecchi/nuovi, righe verdi/rosse stile GitHub.
+  riga vecchi/nuovi, righe verdi/rosse stile GitHub. In side-by-side i
+  pannelli occupano la larghezza visibile e le righe lunghe vengono
+  tagliate dentro il proprio pannello.
 - **Tema chiaro/scuro** con pulsante icona sole/luna in toolbar
   (scorciatoia `t`).
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
-  click per un singolo file o tutti, navigazione Prev/Next
+  campo **Jump to file**, click per un singolo file o tutti, navigazione Prev/Next
   (pulsanti, frecce, `j`/`k`), file selezionato evidenziato.
 - **Selezione file**: clicca un file nella lista per vedere solo le sue
   modifiche; il pulsante **"All files"** in cima alla lista (evidenziato

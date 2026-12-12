@@ -7,6 +7,9 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Rust + egui + wgpu, rendering solo GPU (feature `glow`/OpenGL non abilitata)
 - [x] Stesso codice per desktop nativo e browser (WebAssembly + trunk)
 - [x] Vista unificata e side-by-side, toggle ben visibile
+- [x] Tema stile GitHub Primer (light/dark), toolbar organizzata a gruppi, barra riepilogo "N changed files +X -Y", menu Diff settings, Expand/Collapse all, Jump to file, header file con chevron e menu "..."
+- [x] Tooltip su ogni pulsante/controllo (con scorciatoie; disabilitati spiegati)
+- [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine dai nomi branch); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
 - [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
 - [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche) o pulsante esplicito "All files" in cima alla lista per tutte le modifiche insieme, selezione attiva evidenziata

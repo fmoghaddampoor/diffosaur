@@ -1,4 +1,5 @@
-//! GitHub-like light/dark palettes.
+//! GitHub Primer-like light/dark palettes (canvas/subtle/border/fg/
+//! muted/accent/success/danger and diff add/delete colors).
 
 use eframe::egui::{Color32, Context, Margin, Vec2, Visuals};
 
@@ -21,6 +22,9 @@ pub struct Palette {
     pub code_fg: Color32,
     pub link: Color32,
     pub accent: Color32,
+    pub success: Color32,
+    pub added_word_bg: Color32,
+    pub removed_word_bg: Color32,
     pub error_bg: Color32,
     pub error_fg: Color32,
 }
@@ -38,19 +42,22 @@ impl Palette {
             border: rgb(208, 215, 222),
             text: rgb(31, 35, 40),
             muted: rgb(101, 109, 118),
-            added_bg: rgb(230, 255, 237),
-            added_gutter: rgb(204, 255, 216),
+            added_bg: rgb(218, 251, 225),
+            added_gutter: rgb(172, 238, 187),
             removed_bg: rgb(255, 235, 233),
-            removed_gutter: rgb(255, 215, 213),
+            removed_gutter: rgb(255, 206, 203),
             hunk_bg: rgb(221, 244, 255),
-            hunk_fg: rgb(84, 174, 255),
+            hunk_fg: rgb(101, 109, 118),
             gutter_fg: rgb(110, 119, 129),
             code_bg: rgb(239, 241, 243),
             code_fg: rgb(31, 35, 40),
             link: rgb(9, 105, 218),
-            accent: rgb(31, 136, 61),
+            accent: rgb(9, 105, 218),
+            success: rgb(26, 127, 55),
+            added_word_bg: rgb(172, 238, 187),
+            removed_word_bg: rgb(255, 206, 203),
             error_bg: rgb(255, 235, 233),
-            error_fg: rgb(207, 34, 46),
+            error_fg: rgb(209, 36, 47),
         }
     }
 
@@ -61,10 +68,10 @@ impl Palette {
             panel_bg: rgb(22, 27, 34),
             border: rgb(48, 54, 61),
             text: rgb(230, 237, 243),
-            muted: rgb(139, 148, 158),
-            added_bg: rgb(18, 46, 31),
+            muted: rgb(132, 141, 151),
+            added_bg: rgb(26, 58, 43),
             added_gutter: rgb(23, 69, 43),
-            removed_bg: rgb(63, 29, 32),
+            removed_bg: rgb(84, 35, 40),
             removed_gutter: rgb(93, 35, 40),
             hunk_bg: rgb(18, 35, 55),
             hunk_fg: rgb(121, 192, 255),
@@ -72,9 +79,12 @@ impl Palette {
             code_bg: rgb(52, 58, 66),
             code_fg: rgb(230, 237, 243),
             link: rgb(47, 129, 247),
-            accent: rgb(63, 185, 80),
+            accent: rgb(47, 129, 247),
+            success: rgb(63, 185, 80),
+            added_word_bg: rgb(46, 106, 66),
+            removed_word_bg: rgb(140, 58, 63),
             error_bg: rgb(63, 29, 32),
-            error_fg: rgb(255, 123, 114),
+            error_fg: rgb(248, 81, 73),
         }
     }
 
@@ -92,10 +102,24 @@ impl Palette {
         v.hyperlink_color = self.link;
         v.widgets.noninteractive.bg_stroke.color = self.border;
         v.widgets.inactive.bg_fill = self.panel_bg;
+        v.widgets.inactive.bg_stroke.color = self.border;
         v.widgets.inactive.fg_stroke.color = self.text;
         v.widgets.hovered.bg_fill = self.border;
+        v.widgets.hovered.bg_stroke.color = self.border;
         v.widgets.active.bg_fill = self.accent;
         v.selection.bg_fill = self.link;
+        // GitHub Primer: 6px rounded controls everywhere.
+        for widget in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            widget.corner_radius = eframe::egui::CornerRadius::same(6);
+        }
+        v.window_corner_radius = eframe::egui::CornerRadius::same(6);
+        v.menu_corner_radius = eframe::egui::CornerRadius::same(6);
         v
     }
 }
