@@ -179,9 +179,22 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   fisso) e vista dell'intero file head per il file selezionato.
 - **Ricerca nel diff**: conteggio match, highlight, Prev/Next match
   con salto al file giusto. Ctrl+F mette a fuoco la ricerca.
-- **Diff enormi**: la lista delle righe di testo è virtualizzata
-  (`ScrollArea::show_viewport`): vengono disegnate solo le righe
-  visibili, con altezze fisse e cache delle righe appiattite.
+- **Diff enormi / performance**: lista righe di testo virtualizzata
+  (`show_viewport` + offset in cache + ricerca binaria del viewport) e
+  lista file virtualizzata (`show_rows`): vengono disegnate solo le
+  righe visibili, anche con 10.000 file o file da 50.000 righe
+  cambiate (test di stress nel repo). Statistiche +/-, ricerca e
+  filtro file sono in cache e non vengono ricalcolati a ogni frame;
+  coppie side-by-side e controparti word-diff sono risolte una volta
+  sola quando la lista righe viene costruita. Le viste speciali
+  (immagini/preview/whole-file) valgono per pochi file alla volta:
+  con migliaia di file visibili resta attiva la lista virtualizzata.
+- **Icone e tooltip**: ogni pulsante, dropdown e menu ha un'icona
+  disegnata in GPU (stile Octicons) e un tooltip che spiega cosa fa;
+  nell'interfaccia non ci sono testi di aiuto, solo etichette
+  funzionali. I nomi dei branch compaiono in un solo posto: sulle
+  intestazioni dei due pannelli side-by-side (con Swap al centro);
+  in vista unificata un'unica etichetta compatta in toolbar.
 - **Apri in VS Code**: desktop locale `code -g path:line`; GitHub apre
   il link `github.dev` corrispondente.
 - **Scorciatoie**: `j`/`k`/frecce file precedente/successivo, `u` vista

@@ -502,4 +502,43 @@ Binary files a/assets/logo.png and b/assets/logo.png differ
         assert_eq!(diff.files[0].display_path(), "x.txt");
         assert_eq!(diff.files[0].additions(), 1);
     }
+
+    #[test]
+    fn parses_two_files_with_50k_changed_lines_each() {
+        // Stress: 2 files, every one of 50,000 lines changed.
+        let mut text = String::new();
+        for name in ["big_a.rs", "big_b.rs"] {
+            text.push_str(&format!(
+                "diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -1,50000 +1,50000 @@\n"
+            ));
+            for i in 0..50_000 {
+                text.push_str(&format!("-fn line_{i}() {{ println!(\"old {i}\"); }}\n"));
+            }
+            for i in 0..50_000 {
+                text.push_str(&format!("+fn line_{i}() {{ println!(\"new {i}\"); }}\n"));
+            }
+        }
+        let diff = parse_unified_diff(&text);
+        assert_eq!(diff.files.len(), 2);
+        assert_eq!(diff.total_additions(), 100_000);
+        assert_eq!(diff.total_deletions(), 100_000);
+        assert_eq!(diff.files[0].hunks[0].lines.len(), 100_000);
+    }
+
+    #[test]
+    fn parses_10k_changed_files() {
+        // Stress: 10,000 files with a one-line change each.
+        let mut text = String::new();
+        for i in 0..10_000 {
+            text.push_str(&format!(
+                "diff --git a/dir{:03}/file{:03}.txt b/dir{:03}/file{:03}.txt\n--- a/dir{:03}/file{:03}.txt\n+++ b/dir{:03}/file{:03}.txt\n@@ -1,2 +1,2 @@\n hello\n-world\n+Diffosaur\n",
+                i / 100, i % 100, i / 100, i % 100, i / 100, i % 100, i / 100, i % 100
+            ));
+        }
+        let diff = parse_unified_diff(&text);
+        assert_eq!(diff.files.len(), 10_000);
+        assert_eq!(diff.total_additions(), 10_000);
+        assert_eq!(diff.total_deletions(), 10_000);
+        assert_eq!(diff.files[9_999].display_path(), "dir099/file099.txt");
+    }
 }

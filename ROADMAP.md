@@ -41,7 +41,8 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 
 ## Fase 4 — Power
 - [x] Drag & drop: file `.patch`/`.diff`, immagini, cartella repo (desktop); overlay durante il trascinamento
-- [~] Diff enormi fluidi: lista righe virtualizzata (`show_viewport`, solo righe visibili); viste speciali (immagini/preview/whole-file) non virtualizzate
+- [x] Diff enormi fluidi: righe virtualizzate (`show_viewport`, offset cache, ricerca binaria), lista file virtualizzata (`show_rows`, 10.000 file), statistiche/ricerca/filtro in cache, coppie e controparti pre-risolte; test di stress 2×50.000 righe e 10.000 file. Viste speciali solo per pochi file (whole-file virtualizzato con `show_rows`)
+- [x] Icona su ogni pulsante/dropdown/menu + tooltip; niente testi di aiuto nell'UI; nomi branch in un solo posto (intestazioni pannelli side-by-side, etichetta singola in unified)
 - [~] Apri in VS Code: `code -g path:line` in locale desktop; link github.dev per GitHub; altri provider non supportati
 - [x] Scorciatoie tastiera: j/k/frecce file, u/s vista, t tema, Ctrl+F ricerca
 - [x] Stato "viewed" persistente (file locale desktop / localStorage web; mai token)

@@ -12,8 +12,7 @@ use eframe::egui::{
 
 use crate::cli::LaunchConfig;
 use crate::diff::{
-    pair_hunk_lines, parse_unified_diff, CommitInfo, DiffLine, FileDiff, FileStatus, LineKind,
-    ParsedDiff,
+    parse_unified_diff, CommitInfo, DiffLine, FileDiff, FileStatus, LineKind, ParsedDiff,
 };
 use crate::markdown::render_markdown;
 use crate::sample::{sample_commits, sample_logo_pixels, SAMPLE_DIFF, SAMPLE_TITLE};
@@ -163,8 +162,10 @@ struct AzurePending {
 enum FlatRow {
     FileHeader(usize),
     HunkHeader(usize, usize),
-    Unified(usize, usize, usize),
-    Split(usize, usize, usize),
+    /// (file, hunk, line, counterpart line for word-diff)
+    Unified(usize, usize, usize, Option<usize>),
+    /// (file, hunk, base line, head line)
+    Split(usize, usize, Option<usize>, Option<usize>),
     Note(usize),
 }
 
@@ -242,7 +243,19 @@ pub struct DiffViewerApp {
     azure_pending: Option<AzurePending>,
     diff_version: u64,
     flat_rows: Vec<FlatRow>,
+    flat_offsets: Vec<f32>,
+    flat_total_height: f32,
     flat_key: u64,
+    /// Cached per-file (+adds, -dels), totals and longest line, computed
+    /// once per diff instead of scanning every line every frame.
+    file_stats: Vec<(usize, usize)>,
+    total_additions: usize,
+    total_deletions: usize,
+    max_line_chars: usize,
+    viewed_version: u64,
+    visible_cache: Option<(u64, String, bool, u64, Vec<usize>)>,
+    search_cache: Option<(u64, String, Vec<(usize, usize, usize)>)>,
+    md_content_cache: HashMap<usize, String>,
     launch: Option<LaunchConfig>,
     // Async / status
     status: String,
@@ -311,7 +324,17 @@ impl Default for DiffViewerApp {
             azure_pending: None,
             diff_version: 0,
             flat_rows: Vec::new(),
+            flat_offsets: Vec::new(),
+            flat_total_height: 0.0,
             flat_key: u64::MAX,
+            file_stats: Vec::new(),
+            total_additions: 0,
+            total_deletions: 0,
+            max_line_chars: 80,
+            viewed_version: 0,
+            visible_cache: None,
+            search_cache: None,
+            md_content_cache: HashMap::new(),
             launch: None,
             status: String::new(),
             error: None,
@@ -455,7 +478,7 @@ impl DiffViewerApp {
                 },
             );
         }
-        self.status = "Sample diff loaded. Compare your own branches above.".to_owned();
+        self.status.clear();
     }
 
     fn set_diff(&mut self, text: String, title: String, origin: DiffOrigin) {
@@ -469,20 +492,37 @@ impl DiffViewerApp {
         self.whole_file.clear();
         self.whole_file_content.clear();
         self.search_current = None;
+        self.search_cache = None;
+        self.visible_cache = None;
+        self.md_content_cache.clear();
         self.images.clear();
+        // One pass over the diff: per-file stats, totals, longest line.
+        self.file_stats = self
+            .diff
+            .files
+            .iter()
+            .map(|f| (f.additions(), f.deletions()))
+            .collect();
+        self.total_additions = self.file_stats.iter().map(|s| s.0).sum();
+        self.total_deletions = self.file_stats.iter().map(|s| s.1).sum();
+        self.max_line_chars = self
+            .diff
+            .files
+            .iter()
+            .flat_map(|f| f.hunks.iter())
+            .flat_map(|h| h.lines.iter())
+            .map(|l| l.text.len())
+            .max()
+            .unwrap_or(80)
+            .max(80);
         self.tab = MainTab::Diff;
         self.error = None;
         self.diff_version = self.diff_version.wrapping_add(1);
-        if self.diff.files.is_empty() {
-            self.status = "No differences found (empty diff).".to_owned();
+        self.status = if self.diff.files.is_empty() {
+            "No differences found (empty diff).".to_owned()
         } else {
-            self.status = format!(
-                "{} file(s) changed, +{} -{}",
-                self.diff.files.len(),
-                self.diff.total_additions(),
-                self.diff.total_deletions()
-            );
-        }
+            String::new()
+        };
         self.restore_viewed();
         self.load_images_for_current_diff();
     }
@@ -1004,9 +1044,21 @@ impl DiffViewerApp {
         self.status = "Fetching from GitHub…".to_owned();
     }
 
-    fn visible_indices(&self) -> Vec<usize> {
+    fn visible_indices(&mut self) -> Vec<usize> {
+        let key = (
+            self.diff_version,
+            self.filter.clone(),
+            self.hide_viewed,
+            self.viewed_version,
+        );
+        if let Some((v, f, h, vv, cached)) = &self.visible_cache {
+            if (*v, f.as_str(), *h, *vv) == (key.0, key.1.as_str(), key.2, key.3) {
+                return cached.clone();
+            }
+        }
         let needle = self.filter.trim().to_ascii_lowercase();
-        self.diff
+        let out: Vec<usize> = self
+            .diff
             .files
             .iter()
             .enumerate()
@@ -1015,9 +1067,10 @@ impl DiffViewerApp {
                     && !(self.hide_viewed && self.viewed.get(*i).copied().unwrap_or(false))
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        self.visible_cache = Some((key.0, key.1, key.2, key.3, out.clone()));
+        out
     }
-
     fn step_file(&mut self, delta: isize) {
         let visible = self.visible_indices();
         if visible.is_empty() {
@@ -1463,27 +1516,42 @@ impl DiffViewerApp {
         });
     }
 
-    /// All search matches as (file, hunk, line) indices.
-    fn search_matches(&self) -> Vec<(usize, usize, usize)> {
-        let needle = self.search_query.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            return Vec::new();
+    /// All search matches as (file, hunk, line) indices, cached per
+    /// (diff version, query) so typing/scrolling never rescans the diff.
+    fn ensure_search_cache(&mut self) {
+        let query = self.search_query.clone();
+        if let Some((v, q, _)) = &self.search_cache {
+            if *v == self.diff_version && *q == query {
+                return;
+            }
         }
+        let needle = query.trim().to_ascii_lowercase();
         let mut out = Vec::new();
-        for (fi, file) in self.diff.files.iter().enumerate() {
-            for (hi, hunk) in file.hunks.iter().enumerate() {
-                for (li, line) in hunk.lines.iter().enumerate() {
-                    if line.text.to_ascii_lowercase().contains(&needle) {
-                        out.push((fi, hi, li));
+        if !needle.is_empty() {
+            for (fi, file) in self.diff.files.iter().enumerate() {
+                for (hi, hunk) in file.hunks.iter().enumerate() {
+                    for (li, line) in hunk.lines.iter().enumerate() {
+                        if line.text.to_ascii_lowercase().contains(&needle) {
+                            out.push((fi, hi, li));
+                        }
                     }
                 }
             }
         }
-        out
+        self.search_cache = Some((self.diff_version, query, out));
     }
 
+    fn search_match_count(&mut self) -> usize {
+        self.ensure_search_cache();
+        self.search_cache.as_ref().map(|c| c.2.len()).unwrap_or(0)
+    }
     fn jump_to_search_match(&mut self, delta: isize) {
-        let matches = self.search_matches();
+        self.ensure_search_cache();
+        let matches = self
+            .search_cache
+            .as_ref()
+            .map(|c| c.2.clone())
+            .unwrap_or_default();
         if matches.is_empty() {
             self.search_current = None;
             return;
@@ -1505,33 +1573,32 @@ impl DiffViewerApp {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Diffosaur");
             ui.separator();
-            if ui
-                .selectable_label(self.tab == MainTab::Diff, "Diff")
+            if icon_button(ui, &palette, Icon::Diff, "Diff", self.tab == MainTab::Diff)
                 .on_hover_text("Show the file changes")
                 .clicked()
             {
                 self.tab = MainTab::Diff;
             }
-            if ui
-                .selectable_label(
-                    self.tab == MainTab::Commits,
-                    format!("Commits ({})", self.commits.len()),
-                )
-                .on_hover_text("Show all commits between base and head")
-                .clicked()
+            if icon_button(
+                ui,
+                &palette,
+                Icon::Commit,
+                &format!("Commits ({})", self.commits.len()),
+                self.tab == MainTab::Commits,
+            )
+            .on_hover_text("Show all commits between base and head")
+            .clicked()
             {
                 self.tab = MainTab::Commits;
             }
             ui.separator();
-            if ui
-                .button("< Prev file")
+            if icon_button(ui, &palette, Icon::Prev, "Prev file", false)
                 .on_hover_text("Previous file (k / Up)")
                 .clicked()
             {
                 self.step_file(-1);
             }
-            if ui
-                .button("Next file >")
+            if icon_button(ui, &palette, Icon::Next, "Next file", false)
                 .on_hover_text("Next file (j / Down)")
                 .clicked()
             {
@@ -1555,41 +1622,49 @@ impl DiffViewerApp {
                 ui.spinner();
                 ui.label("Loading\u{2026}");
             }
-            if !self.title.is_empty() {
+            // Branch names live in ONE place: the side-by-side panel
+            // headers (with center swap). The loaded-comparison title
+            // is only shown in unified view, where there are no two
+            // panels, so names never appear twice.
+            if !self.title.is_empty() && self.view_mode == ViewMode::Unified {
                 ui.colored_label(palette.muted, &self.title);
             }
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Provider:");
-            for (mode, label, tip) in [
+            for (mode, label, tip, icon) in [
                 (
                     SourceMode::Local,
                     "Local",
                     "Compare branches in a git repository on this computer",
+                    Icon::Folder,
                 ),
                 (
                     SourceMode::GitHub,
                     "GitHub",
                     "Compare branches in a GitHub repository",
+                    Icon::Globe,
                 ),
                 (
                     SourceMode::GitLab,
                     "GitLab",
                     "Compare branches in a GitLab project (self-hosted supported)",
+                    Icon::Triangle,
                 ),
                 (
                     SourceMode::Azure,
                     "Azure DevOps",
                     "Compare branches in an Azure DevOps repository",
+                    Icon::Cloud,
                 ),
                 (
                     SourceMode::Paste,
                     "Paste diff",
                     "Paste unified diff text (or drag & drop a .patch file)",
+                    Icon::Clipboard,
                 ),
             ] {
-                if ui
-                    .selectable_label(self.mode == mode, label)
+                if icon_button(ui, &palette, icon, label, self.mode == mode)
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -1607,7 +1682,7 @@ impl DiffViewerApp {
                         egui::TextEdit::singleline(&mut self.repo_path)
                             .desired_width(260.0)
                             .hint_text("/path/to/repo"),
-                    ).on_hover_text("Path to the local git repository to compare branches in");
+                    ).on_hover_text("Path to the local git repository (desktop only; in the browser use GitHub/GitLab/Azure or paste a diff). Refs can be local or remote-tracking branches, e.g. main vs origin/feature");
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0)).on_hover_text("Base branch/ref (the \u{201c}before\u{201d} side), e.g. main or origin/main");
                     if swap_button(ui, self.swap_available(), &palette)
@@ -1622,27 +1697,16 @@ impl DiffViewerApp {
                     }
                     ui.label("Head:");
                     ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(180.0)).on_hover_text("Head branch/ref (the \u{201c}after\u{201d} side), e.g. feature or origin/feature");
+                    icon_label(ui, &palette, Icon::Cloud);
                     ui.checkbox(&mut self.fetch_first, "git fetch first")
                         .on_hover_text("Run git fetch before comparing, so remote-tracking branches are up to date");
-                    if ui
-                        .button("Compare")
+                    if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the local base and head branches")
                         .clicked()
                     {
                         self.run_local_compare();
                     }
                 });
-                #[cfg(target_arch = "wasm32")]
-                ui.colored_label(
-                    palette.muted,
-                    "Note: local repositories are desktop-only; in the browser use GitHub/GitLab/Azure or paste a diff. \
-                     Remote branches are compared via remote-tracking refs (e.g. origin/feature) after a fetch.",
-                );
-                #[cfg(not(target_arch = "wasm32"))]
-                ui.colored_label(
-                    palette.muted,
-                    "Refs can be local branches or remote-tracking branches (e.g. main vs origin/feature).",
-                );
             }
             SourceMode::GitHub => {
                 ui.horizontal_wrapped(|ui| {
@@ -1669,8 +1733,7 @@ impl DiffViewerApp {
                     ui.label("Head:");
                     ui.add(egui::TextEdit::singleline(&mut self.gh_head).desired_width(180.0))
                         .on_hover_text("Head branch on GitHub (the \u{201c}after\u{201d} side)");
-                    if ui
-                        .button("Compare")
+                    if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the GitHub base and head branches")
                         .clicked()
                     {
@@ -1685,7 +1748,6 @@ impl DiffViewerApp {
                             .desired_width(220.0)
                             .hint_text("session only, never saved"),
                     ).on_hover_text("Optional GitHub token for private repos / higher rate limits. Session only, never saved.");
-                    ui.colored_label(palette.muted, "Kept in memory for this session only.");
                 });
             }
             SourceMode::GitLab => {
@@ -1722,8 +1784,7 @@ impl DiffViewerApp {
                     ui.label("Head:");
                     ui.add(egui::TextEdit::singleline(&mut self.gl_head).desired_width(180.0))
                         .on_hover_text("Head branch on GitLab (the \u{201c}after\u{201d} side)");
-                    if ui
-                        .button("Compare")
+                    if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the GitLab base and head branches")
                         .clicked()
                     {
@@ -1774,8 +1835,7 @@ impl DiffViewerApp {
                         .on_hover_text(
                             "Head branch in Azure DevOps (the \u{201c}after\u{201d} side)",
                         );
-                    if ui
-                        .button("Compare")
+                    if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the Azure DevOps base and head branches")
                         .clicked()
                     {
@@ -1795,8 +1855,7 @@ impl DiffViewerApp {
             }
             SourceMode::Paste => {
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button("Load pasted diff")
+                    if icon_button(ui, &palette, Icon::Clipboard, "Load pasted diff", false)
                         .on_hover_text("Load the pasted unified diff text below")
                         .clicked()
                     {
@@ -1808,10 +1867,6 @@ impl DiffViewerApp {
                             self.set_diff(text, "Pasted diff".into(), DiffOrigin::Paste);
                         }
                     }
-                    ui.colored_label(
-                        palette.muted,
-                        "Tip: you can also drag & drop a .patch/.diff file anywhere in the window.",
-                    );
                 });
                 ui.add(
                     egui::TextEdit::multiline(&mut self.paste_text)
@@ -1833,16 +1888,25 @@ impl DiffViewerApp {
             ));
             ui.colored_label(
                 palette.success,
-                format!("+{} additions", self.diff.total_additions()),
+                format!("+{} additions", self.total_additions),
             );
             ui.strong("and");
             ui.colored_label(
                 palette.error_fg,
-                format!("-{} deletions", self.diff.total_deletions()),
+                format!("-{} deletions", self.total_deletions),
             );
             ui.separator();
             // View mode dropdown (u / s shortcuts stay in sync: the
-            // ComboBox label is derived from self.view_mode every frame).
+            // ComboBox label is derived from self.view_mode every frame),
+            // with a split/unified icon in front of it.
+            icon_label(
+                ui,
+                &palette,
+                match self.view_mode {
+                    ViewMode::Unified => Icon::Unified,
+                    ViewMode::Split => Icon::Split,
+                },
+            );
             egui::ComboBox::from_id_salt("view_mode")
                 .selected_text(match self.view_mode {
                     ViewMode::Unified => "Unified",
@@ -1850,24 +1914,38 @@ impl DiffViewerApp {
                 })
                 .width(140.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.view_mode, ViewMode::Unified, "Unified")
-                        .on_hover_text("One column: removals and additions together (u)");
-                    ui.selectable_value(&mut self.view_mode, ViewMode::Split, "Side-by-side")
-                        .on_hover_text(
-                            "Two panels: base left, head right; drag the divider to resize (s)",
-                        );
+                    ui.horizontal(|ui| {
+                        icon_label(ui, &palette, Icon::Unified);
+                        ui.selectable_value(&mut self.view_mode, ViewMode::Unified, "Unified")
+                            .on_hover_text("One column: removals and additions together (u)");
+                    });
+                    ui.horizontal(|ui| {
+                        icon_label(ui, &palette, Icon::Split);
+                        ui.selectable_value(&mut self.view_mode, ViewMode::Split, "Side-by-side")
+                            .on_hover_text(
+                                "Two panels: base left, head right; drag the divider to resize (s)",
+                            );
+                    });
                 })
                 .response
                 .on_hover_text("Diff view mode (u = Unified, s = Side-by-side)");
             // Diff settings menu: whitespace + context, like GitHub's gear.
             let mut context_changed = false;
-            ui.menu_button("Diff settings", |ui| {
-                ui.checkbox(&mut self.ignore_whitespace, "Hide whitespace")
-                    .on_hover_text(
-                        "Local: git diff -w. Other providers: whitespace-only line pairs are hidden.",
-                    );
+            let settings_btn = icon_button(ui, &palette, Icon::Gear, "Diff settings", false)
+                .on_hover_text("Diff settings: hide whitespace, context lines, view mode");
+            egui::Popup::menu(&settings_btn).show(|ui| {
+                ui.horizontal(|ui| {
+                    icon_label(ui, &palette, Icon::EyeOff);
+                    ui.checkbox(&mut self.ignore_whitespace, "Hide whitespace")
+                        .on_hover_text(
+                            "Local: git diff -w. Other providers: whitespace-only line pairs are hidden.",
+                        );
+                });
                 ui.separator();
-                ui.label("Context lines:");
+                ui.horizontal(|ui| {
+                    icon_label(ui, &palette, Icon::Page);
+                    ui.label("Context lines:");
+                });
                 ui.horizontal(|ui| {
                     for n in [3u32, 10, 25] {
                         if ui
@@ -1884,13 +1962,17 @@ impl DiffViewerApp {
                 });
                 ui.separator();
                 ui.label("View:");
-                ui.selectable_value(&mut self.view_mode, ViewMode::Unified, "Unified")
-                    .on_hover_text("One column: removals and additions together (u)");
-                ui.selectable_value(&mut self.view_mode, ViewMode::Split, "Side-by-side")
-                    .on_hover_text("Two panels: base left, head right (s)");
-            })
-            .response
-            .on_hover_text("Diff settings: hide whitespace, context lines, view mode");
+                ui.horizontal(|ui| {
+                    icon_label(ui, &palette, Icon::Unified);
+                    ui.selectable_value(&mut self.view_mode, ViewMode::Unified, "Unified")
+                        .on_hover_text("One column: removals and additions together (u)");
+                });
+                ui.horizontal(|ui| {
+                    icon_label(ui, &palette, Icon::Split);
+                    ui.selectable_value(&mut self.view_mode, ViewMode::Split, "Side-by-side")
+                        .on_hover_text("Two panels: base left, head right (s)");
+                });
+            });
             if context_changed {
                 if self.mode == SourceMode::Local {
                     self.run_local_compare();
@@ -1901,22 +1983,20 @@ impl DiffViewerApp {
                             .to_owned();
                 }
             }
-            if ui
-                .button("Expand all")
+            if icon_button(ui, &palette, Icon::Expand, "Expand all", false)
                 .on_hover_text("Expand every file in the diff")
                 .clicked()
             {
                 self.collapsed_files.clear();
             }
-            if ui
-                .button("Collapse all")
+            if icon_button(ui, &palette, Icon::Collapse, "Collapse all", false)
                 .on_hover_text("Collapse every file to its header bar")
                 .clicked()
             {
                 self.collapsed_files = (0..self.diff.files.len()).collect();
             }
             ui.separator();
-            ui.label("Search in diff:");
+            icon_label(ui, &palette, Icon::Search);
             let search_id = egui::Id::unique("diff_search_box");
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.search_query)
@@ -1930,24 +2010,24 @@ impl DiffViewerApp {
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 self.jump_to_search_match(1);
             }
-            let matches = self.search_matches();
+            let match_count = self.search_match_count();
             if !self.search_query.trim().is_empty() {
                 ui.label(format!(
                     "{} match(es){}",
-                    matches.len(),
+                    match_count,
                     self.search_current
                         .map(|c| format!(", showing {}", c + 1))
                         .unwrap_or_default()
                 ));
-                if ui.button("< Prev match").on_hover_text("Jump to the previous search match").clicked() {
+                if icon_button(ui, &palette, Icon::Prev, "Prev match", false).on_hover_text("Jump to the previous search match").clicked() {
                     self.jump_to_search_match(-1);
                 }
-                if ui.button("Next match >").on_hover_text("Jump to the next search match (Enter in the search box)").clicked() {
+                if icon_button(ui, &palette, Icon::Next, "Next match", false).on_hover_text("Jump to the next search match (Enter in the search box)").clicked() {
                     self.jump_to_search_match(1);
                 }
             }
             ui.separator();
-            if ui.button("Load sample").on_hover_text("Load the built-in sample diff (code, Markdown, image, deleted file)").clicked() {
+            if icon_button(ui, &palette, Icon::Sample, "Load sample", false).on_hover_text("Load the built-in sample diff (code, Markdown, image, deleted file)").clicked() {
                 self.load_sample();
             }
         });
@@ -1967,6 +2047,7 @@ impl DiffViewerApp {
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
         ui.horizontal(|ui| {
+            icon_label(ui, &palette, Icon::Files);
             ui.heading("Files");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
@@ -1979,14 +2060,20 @@ impl DiffViewerApp {
                 }
             });
         });
-        ui.add(
-            egui::TextEdit::singleline(&mut self.filter)
-                .desired_width(f32::INFINITY)
-                .hint_text("Jump to file…"),
-        )
-        .on_hover_text("Jump to a file: filter the file list by path text");
-        ui.checkbox(&mut self.hide_viewed, "Hide viewed files")
-            .on_hover_text("Hide files you marked as viewed with the eye button");
+        ui.horizontal(|ui| {
+            icon_label(ui, &palette, Icon::Search);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Jump to file…"),
+            )
+            .on_hover_text("Jump to a file: filter the file list by path text");
+        });
+        ui.horizontal(|ui| {
+            icon_label(ui, &palette, Icon::EyeOff);
+            ui.checkbox(&mut self.hide_viewed, "Hide viewed files")
+                .on_hover_text("Hide files you marked as viewed with the eye button");
+        });
         let total = self.diff.files.len();
         let viewed_count = self.viewed.iter().filter(|v| **v).count();
         if total > 0 {
@@ -1997,50 +2084,43 @@ impl DiffViewerApp {
         }
         // Explicit "see everything together" entry: highlighted while active.
         // Clicking a file below switches to showing only that file's changes.
-        let total_adds: usize = self.diff.files.iter().map(|f| f.additions()).sum();
-        let total_dels: usize = self.diff.files.iter().map(|f| f.deletions()).sum();
+        let total_adds = self.total_additions;
+        let total_dels = self.total_deletions;
         let all_label = format!("All files ({total})    +{total_adds}  -{total_dels}");
-        if ui
-            .add_sized(
-                [ui.available_width(), 32.0],
-                egui::Button::selectable(
-                    self.selected.is_none(),
-                    RichText::new(all_label).strong(),
-                ),
-            )
-            .on_hover_text("Show every file's changes together")
-            .clicked()
+        if icon_button_sized(
+            ui,
+            &palette,
+            Icon::Files,
+            &all_label,
+            self.selected.is_none(),
+            Some(ui.available_width()),
+        )
+        .on_hover_text("Show every file's changes together")
+        .clicked()
         {
             self.selected = None;
             self.tab = MainTab::Diff;
         }
-        ui.colored_label(palette.muted, "Click a file to see only its changes.");
         ui.separator();
-        // Snapshot row data so we can mutate review state while drawing.
-        let rows: Vec<(usize, String, usize, usize, FileStatus)> = self
-            .visible_indices()
-            .into_iter()
-            .map(|i| {
-                let f = &self.diff.files[i];
-                (
-                    i,
-                    f.display_path().to_owned(),
-                    f.additions(),
-                    f.deletions(),
-                    f.status,
-                )
-            })
-            .collect();
+        // Virtualized file list: only visible rows are drawn, so a
+        // 10,000-file diff scrolls as smoothly as a 10-file one. The
+        // "All files" header above stays outside the scroll area.
+        let indices = self.visible_indices();
+        let diff = std::mem::take(&mut self.diff);
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for (idx, path, adds, dels, status) in rows {
+            .show_rows(ui, 34.0, indices.len(), |ui, range| {
+                for row in range {
+                    let idx = indices[row];
+                    let file = &diff.files[idx];
+                    let path = file.display_path();
+                    let (adds, dels) = self.file_stats.get(idx).copied().unwrap_or((0, 0));
                     let viewed = self.viewed.get(idx).copied().unwrap_or(false);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         if eye_button(ui, viewed, &palette)
                             .on_hover_text(if viewed {
-                                "Viewed — click to mark unviewed"
+                                "Viewed \u{2014} click to mark unviewed"
                             } else {
                                 "Mark as viewed"
                             })
@@ -2051,7 +2131,7 @@ impl DiffViewerApp {
                             }
                             self.persist_viewed();
                         }
-                        let letter = match status {
+                        let letter = match file.status {
                             FileStatus::Added => "A",
                             FileStatus::Deleted => "D",
                             FileStatus::Renamed => "R",
@@ -2061,7 +2141,7 @@ impl DiffViewerApp {
                             [14.0, 28.0],
                             egui::Label::new(RichText::new(letter).color(palette.muted)),
                         );
-                        let mut text = RichText::new(&path);
+                        let mut text = RichText::new(path);
                         if viewed {
                             text = text.color(palette.muted).strikethrough();
                         }
@@ -2087,16 +2167,16 @@ impl DiffViewerApp {
                     });
                 }
             });
+        self.diff = diff;
     }
-
     fn commits_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
-        ui.heading(format!("Commits ({})", self.commits.len()));
+        ui.horizontal(|ui| {
+            icon_label(ui, &palette, Icon::Commit);
+            ui.heading(format!("Commits ({})", self.commits.len()));
+        });
         if self.commits.is_empty() {
-            ui.colored_label(
-                palette.muted,
-                "No commits between base and head (or commits are unavailable for this source).",
-            );
+            ui.colored_label(palette.muted, "No commits");
             return;
         }
         let commits = self.commits.clone();
@@ -2106,6 +2186,7 @@ impl DiffViewerApp {
                 for (i, commit) in commits.iter().enumerate() {
                     let selected = self.selected_commit == Some(i);
                     ui.horizontal_wrapped(|ui| {
+                        icon_label(ui, &palette, Icon::Commit);
                         if ui
                             .selectable_label(
                                 selected,
@@ -2134,10 +2215,6 @@ impl DiffViewerApp {
                         ui.add_space(6.0);
                         ui.strong("Selected commit");
                         ui.label(format!("{} — {}", c.short_hash, c.subject));
-                        ui.colored_label(
-                            palette.muted,
-                            "Per-commit diff loading is on the roadmap; use Compare with the commit hashes as base/head to inspect it.",
-                        );
                     }
                 }
             });
@@ -2230,10 +2307,14 @@ impl DiffViewerApp {
         // Special bodies (images, Markdown preview, whole file) have
         // variable height and are rendered normally; plain text diffs go
         // through the virtualized row list so huge diffs stay fluid.
-        let special = visible.iter().any(|&i| {
-            let f = &self.diff.files[i];
-            f.is_image() || self.md_preview.contains(&i) || self.whole_file.contains(&i)
-        });
+        // Special bodies render non-virtualized, so only use them for
+        // a handful of files; with thousands visible the virtualized
+        // text list always wins (select the file to see its preview).
+        let special = visible.len() <= 20
+            && visible.iter().any(|&i| {
+                let f = &self.diff.files[i];
+                f.is_image() || self.md_preview.contains(&i) || self.whole_file.contains(&i)
+            });
         // Take the diff out so file references don't fight &mut self.
         let diff = std::mem::take(&mut self.diff);
         if special {
@@ -2276,7 +2357,6 @@ impl DiffViewerApp {
             self.flat_rows.push(FlatRow::FileHeader(idx));
             let viewed = self.viewed.get(idx).copied().unwrap_or(false);
             if self.collapsed_files.contains(&idx) || (viewed && self.selected != Some(idx)) {
-                self.flat_rows.push(FlatRow::Note(idx));
                 continue;
             }
             if file.binary || file.hunks.is_empty() {
@@ -2285,20 +2365,35 @@ impl DiffViewerApp {
             }
             for (hi, hunk) in file.hunks.iter().enumerate() {
                 self.flat_rows.push(FlatRow::HunkHeader(idx, hi));
+                // Pair/counterpart indices are resolved once here, so
+                // drawing a visible row never rescans the hunk (a
+                // 50,000-line hunk would otherwise cost O(hunk) per
+                // visible row per frame).
+                let pairs = pair_hunk_indices(hunk);
                 match self.view_mode {
                     ViewMode::Unified => {
                         let hidden = whitespace_hidden_lines(hunk, self.ignore_whitespace);
+                        let mut counterpart: Vec<Option<usize>> = vec![None; hunk.lines.len()];
+                        for &(l, r) in &pairs {
+                            if let (Some(l), Some(r)) = (l, r) {
+                                if l != r {
+                                    counterpart[l] = Some(r);
+                                    counterpart[r] = Some(l);
+                                }
+                            }
+                        }
                         for li in 0..hunk.lines.len() {
                             if !hidden.contains(&li) {
-                                self.flat_rows.push(FlatRow::Unified(idx, hi, li));
+                                self.flat_rows
+                                    .push(FlatRow::Unified(idx, hi, li, counterpart[li]));
                             }
                         }
                     }
                     ViewMode::Split => {
-                        let pairs = pair_hunk_lines(hunk);
-                        for pi in 0..pairs.len() {
+                        for &(l, r) in &pairs {
                             if self.ignore_whitespace {
-                                if let (Some(a), Some(b)) = pairs[pi] {
+                                if let (Some(a), Some(b)) = (l, r) {
+                                    let (a, b) = (&hunk.lines[a], &hunk.lines[b]);
                                     if normalize_ws(&a.text) == normalize_ws(&b.text)
                                         && a.kind != b.kind
                                     {
@@ -2306,12 +2401,23 @@ impl DiffViewerApp {
                                     }
                                 }
                             }
-                            self.flat_rows.push(FlatRow::Split(idx, hi, pi));
+                            self.flat_rows.push(FlatRow::Split(idx, hi, l, r));
                         }
                     }
                 }
             }
         }
+        // Prefix offsets + total height, cached with the rows: the
+        // scrollbar thumb reflects the full height and the viewport
+        // lookup is a binary search, not a scan of every row.
+        self.flat_offsets.clear();
+        self.flat_offsets.reserve(self.flat_rows.len());
+        let mut y = 0.0f32;
+        for row in &self.flat_rows {
+            self.flat_offsets.push(y);
+            y += row.height();
+        }
+        self.flat_total_height = y;
     }
 
     fn virtual_diff_ui(
@@ -2326,24 +2432,15 @@ impl DiffViewerApp {
             self.flat_key = key;
             self.rebuild_flat_rows(diff, visible);
         }
-        let rows = self.flat_rows.clone();
-        let total_height: f32 = rows.iter().map(FlatRow::height).sum();
-        // Content width from the longest line (monospace estimate).
-        let max_chars = diff
-            .files
-            .iter()
-            .flat_map(|f| f.hunks.iter())
-            .flat_map(|h| h.lines.iter())
-            .map(|l| l.text.chars().count())
-            .max()
-            .unwrap_or(80);
+        let total_height = self.flat_total_height;
         // Side-by-side panels fit the viewport width so the draggable
         // divider lines up with the panel boundary (long lines clip
-        // inside their panel). Unified keeps horizontal scrolling.
+        // inside their panel). Unified keeps horizontal scrolling;
+        // content width uses the longest line, cached per diff.
         let content_width = if self.view_mode == ViewMode::Split {
             ui.available_width()
         } else {
-            (max_chars as f32 * 7.8 + 140.0).max(ui.available_width())
+            (self.max_line_chars as f32 * 7.8 + 140.0).max(ui.available_width())
         };
 
         // Scroll to the current search match if requested.
@@ -2352,19 +2449,25 @@ impl DiffViewerApp {
             .id_salt("virtual_diff_scroll");
         if self.search_scroll_pending {
             if let Some(current) = self.search_current {
-                let matches = self.search_matches();
-                if let Some(&(fi, hi, li)) = matches.get(current) {
+                self.ensure_search_cache();
+                let target = self
+                    .search_cache
+                    .as_ref()
+                    .and_then(|c| c.2.get(current).copied());
+                if let Some((fi, hi, li)) = target {
                     let mut y = 0.0f32;
-                    for row in &rows {
+                    for (row, offset) in self.flat_rows.iter().zip(&self.flat_offsets) {
                         let hit = match row {
-                            FlatRow::Unified(f, h, l) => (*f, *h, *l) == (fi, hi, li),
-                            FlatRow::Split(f, h, _) => *f == fi && *h == hi,
+                            FlatRow::Unified(f, h, l, _) => (*f, *h, *l) == (fi, hi, li),
+                            FlatRow::Split(f, h, l, r) => {
+                                *f == fi && *h == hi && (*l == Some(li) || *r == Some(li))
+                            }
                             _ => false,
                         };
                         if hit {
+                            y = *offset;
                             break;
                         }
-                        y += row.height();
                     }
                     scroll_area = scroll_area.vertical_scroll_offset((y - 60.0).max(0.0));
                 }
@@ -2372,22 +2475,27 @@ impl DiffViewerApp {
             self.search_scroll_pending = false;
         }
 
+        // Take rows/offsets out instead of cloning them every frame
+        // (100k+ rows); restored after drawing.
+        let rows = std::mem::take(&mut self.flat_rows);
+        let offsets = std::mem::take(&mut self.flat_offsets);
         scroll_area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(Vec2::new(content_width, total_height));
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let origin = ui.max_rect().min;
-            // Prefix offsets; only rows intersecting the viewport are drawn.
-            let mut y = 0.0f32;
-            for (row_idx, row) in rows.iter().enumerate() {
-                let height = row.height();
-                let row_top = y;
-                y += height;
-                if row_top + height < viewport.min.y - 200.0 || row_top > viewport.max.y + 200.0 {
-                    continue;
+            // Binary-search the first row intersecting the viewport
+            // (with a small overscan), then draw until past it.
+            let start_y = (viewport.min.y - 200.0).max(0.0);
+            let first = offsets.partition_point(|&o| o < start_y).saturating_sub(1);
+            for row_idx in first..rows.len() {
+                let row = &rows[row_idx];
+                let row_top = offsets[row_idx];
+                if row_top > viewport.max.y + 200.0 {
+                    break;
                 }
                 let rect = Rect::from_min_size(
                     Pos2::new(origin.x, origin.y + row_top),
-                    Vec2::new(content_width, height),
+                    Vec2::new(content_width, row.height()),
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |row_ui| {
                     row_ui.skip_ahead_auto_ids(row_idx);
@@ -2396,8 +2504,9 @@ impl DiffViewerApp {
                 });
             }
         });
+        self.flat_rows = rows;
+        self.flat_offsets = offsets;
     }
-
     fn flat_row_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -2410,17 +2519,11 @@ impl DiffViewerApp {
                 self.file_header_ui(ui, idx, &diff.files[idx], palette);
             }
             FlatRow::Note(idx) => {
-                let viewed = self.viewed.get(idx).copied().unwrap_or(false);
                 let file = &diff.files[idx];
-                let msg = if self.collapsed_files.contains(&idx) {
-                    "Collapsed \u{2014} click the chevron in the file header to expand.".to_owned()
-                } else if viewed && self.selected != Some(idx) {
-                    "Viewed — collapsed. Click the eye to mark unviewed, or select the file to expand."
-                        .to_owned()
-                } else if file.binary {
-                    "Binary file changed (no text diff).".to_owned()
+                let msg = if file.binary {
+                    "Binary file changed"
                 } else {
-                    "No textual changes (mode/rename only).".to_owned()
+                    "No textual changes (mode/rename only)"
                 };
                 ui.colored_label(palette.muted, msg);
             }
@@ -2437,12 +2540,22 @@ impl DiffViewerApp {
                         );
                     });
             }
-            FlatRow::Unified(idx, hi, li) => {
+            FlatRow::Unified(idx, hi, li, counterpart) => {
                 let file = &diff.files[idx];
                 let hunk = &file.hunks[hi];
                 let line = &hunk.lines[li];
-                // Word-level ranges from the paired counterpart, if any.
-                let word_ranges = paired_word_ranges(hunk, li);
+                // Word-level ranges from the paired counterpart
+                // (index resolved when the row list was built).
+                let word_ranges = match counterpart {
+                    Some(other) if hunk.lines[other].kind != line.kind => {
+                        if line.kind == LineKind::Removed {
+                            word_diff_ranges(&line.text, &hunk.lines[other].text).0
+                        } else {
+                            word_diff_ranges(&hunk.lines[other].text, &line.text).1
+                        }
+                    }
+                    _ => Vec::new(),
+                };
                 self.diff_line_row(
                     ui,
                     file.display_path(),
@@ -2452,13 +2565,11 @@ impl DiffViewerApp {
                     ui.available_width(),
                 );
             }
-            FlatRow::Split(idx, hi, pi) => {
+            FlatRow::Split(idx, hi, left_i, right_i) => {
                 let file = &diff.files[idx];
                 let hunk = &file.hunks[hi];
-                let pairs = pair_hunk_lines(hunk);
-                let Some(&(left, right)) = pairs.get(pi) else {
-                    return;
-                };
+                let left = left_i.map(|i| &hunk.lines[i]);
+                let right = right_i.map(|i| &hunk.lines[i]);
                 let (left_ranges, right_ranges) = match (left, right) {
                     (Some(a), Some(b)) if a.kind != b.kind => word_diff_ranges(&a.text, &b.text),
                     _ => (Vec::new(), Vec::new()),
@@ -2541,12 +2652,18 @@ impl DiffViewerApp {
                             ui.colored_label(palette.muted, format!("(renamed from {old})"));
                         }
                     }
-                    ui.colored_label(palette.success, format!("+{}", file.additions()));
-                    ui.colored_label(palette.error_fg, format!("-{}", file.deletions()));
+                    let (adds, dels) = self.file_stats.get(idx).copied().unwrap_or((0, 0));
+                    ui.colored_label(palette.success, format!("+{adds}"));
+                    ui.colored_label(palette.error_fg, format!("-{dels}"));
                     if file.is_markdown() {
                         let preview = self.md_preview.contains(&idx);
-                        if ui
-                            .selectable_label(preview, if preview { "Diff" } else { "Preview" })
+                        if icon_button(
+                            ui,
+                            palette,
+                            if preview { Icon::Diff } else { Icon::Preview },
+                            if preview { "Diff" } else { "Preview" },
+                            preview,
+                        )
                             .on_hover_text(if preview { "Show the Markdown diff" } else { "Show the rendered Markdown preview" })
                             .clicked()
                         {
@@ -2559,8 +2676,7 @@ impl DiffViewerApp {
                     }
                     if !file.is_image() {
                         let whole = self.whole_file.contains(&idx);
-                        if ui
-                            .selectable_label(whole, "Whole file")
+                        if icon_button(ui, palette, Icon::Page, "Whole file", whole)
                             .on_hover_text(if whole { "Back to the diff hunks" } else { "View the whole head-side file" })
                             .clicked()
                         {
@@ -2572,8 +2688,7 @@ impl DiffViewerApp {
                             }
                         }
                     }
-                    if ui
-                        .button("Open in VS Code")
+                    if icon_button(ui, palette, Icon::Code, "Open in VS Code", false)
                         .on_hover_text(
                             "Open this file in VS Code (local desktop: code -g path:line; GitHub: github.dev link; other providers unsupported)",
                         )
@@ -2586,17 +2701,17 @@ impl DiffViewerApp {
                     }
                     // GitHub-style per-file "..." actions menu.
                     let path = file.display_path().to_owned();
-                    ui.menu_button("...", |ui| {
-                        if ui
-                            .button("Copy path")
+                    let dots_btn = icon_button(ui, palette, Icon::Dots, "", false)
+                        .on_hover_text("More actions for this file");
+                    egui::Popup::menu(&dots_btn).show(|ui| {
+                        if icon_button(ui, palette, Icon::Copy, "Copy path", false)
                             .on_hover_text("Copy this file's path to the clipboard")
                             .clicked()
                         {
                             ui.ctx().copy_text(path.clone());
                             ui.close();
                         }
-                        if ui
-                            .button("Open in VS Code")
+                        if icon_button(ui, palette, Icon::Code, "Open in VS Code", false)
                             .on_hover_text("Open this file in VS Code (local desktop or github.dev)")
                             .clicked()
                         {
@@ -2604,8 +2719,7 @@ impl DiffViewerApp {
                             self.open_in_vscode(&ctx, file);
                         }
                         if !file.is_image()
-                            && ui
-                                .button("View whole file")
+                            && icon_button(ui, palette, Icon::Page, "View whole file", false)
                                 .on_hover_text("View the whole head-side file")
                                 .clicked()
                         {
@@ -2613,12 +2727,17 @@ impl DiffViewerApp {
                             self.load_whole_file(&ctx, idx);
                             ui.close();
                         }
-                        if ui
-                            .button(if viewed {
+                        if icon_button(
+                            ui,
+                            palette,
+                            Icon::Check,
+                            if viewed {
                                 "Mark as unviewed"
                             } else {
                                 "Mark as viewed"
-                            })
+                            },
+                            viewed,
+                        )
                             .on_hover_text("Toggle the viewed state of this file")
                             .clicked()
                         {
@@ -2628,9 +2747,7 @@ impl DiffViewerApp {
                             self.persist_viewed();
                             ui.close();
                         }
-                    })
-                    .response
-                    .on_hover_text("More actions for this file");
+                    });
                 });
             });
     }
@@ -2691,18 +2808,10 @@ impl DiffViewerApp {
     /// plain hunks (used when a special view is active).
     fn file_body_ui(&mut self, ui: &mut egui::Ui, idx: usize, file: &FileDiff, palette: &Palette) {
         if self.collapsed_files.contains(&idx) {
-            ui.colored_label(
-                palette.muted,
-                "Collapsed \u{2014} click the chevron in the file header to expand.",
-            );
             return;
         }
         let viewed = self.viewed.get(idx).copied().unwrap_or(false);
         if viewed && self.selected != Some(idx) {
-            ui.colored_label(
-                palette.muted,
-                "Viewed — collapsed. Click the eye to mark unviewed, or select the file to expand.",
-            );
             return;
         }
         if file.is_image() {
@@ -2710,20 +2819,26 @@ impl DiffViewerApp {
             return;
         }
         if self.whole_file.contains(&idx) {
-            match self.whole_file_content.get(&idx).cloned() {
+            match self.whole_file_content.get(&idx) {
                 Some(Ok(content)) => {
                     let lang = Language::from_path(file.display_path());
-                    for (i, line) in content.lines().enumerate() {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
-                            ui.label(
-                                RichText::new(format!("{:>5}", i + 1))
-                                    .font(FontId::monospace(12.0))
-                                    .color(palette.gutter_fg),
-                            );
-                            self.code_label(ui, line, lang, palette, &[], false);
+                    let lines: Vec<&str> = content.lines().collect();
+                    egui::ScrollArea::both()
+                        .auto_shrink([false, false])
+                        .max_height(ui.available_height())
+                        .show_rows(ui, 18.0, lines.len(), |ui, range| {
+                            for i in range {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                    ui.label(
+                                        RichText::new(format!("{:>5}", i + 1))
+                                            .font(FontId::monospace(12.0))
+                                            .color(palette.gutter_fg),
+                                    );
+                                    self.code_label(ui, lines[i], lang, palette, &[], false);
+                                });
+                            }
                         });
-                    }
                 }
                 Some(Err(e)) => {
                     ui.colored_label(palette.muted, e);
@@ -2735,16 +2850,15 @@ impl DiffViewerApp {
             return;
         }
         if file.is_markdown() && self.md_preview.contains(&idx) {
-            ui.colored_label(
-                palette.muted,
-                "Rendered preview of the head version, reconstructed from the diff hunks \
-                 (context + added lines; unchanged parts outside hunks are not shown).",
-            );
             if file.status == FileStatus::Deleted {
-                ui.colored_label(palette.muted, "File deleted — no head content.");
+                ui.colored_label(palette.muted, "File deleted");
                 return;
             }
-            let content = file.head_content_from_hunks();
+            let content = self
+                .md_content_cache
+                .entry(idx)
+                .or_insert_with(|| file.head_content_from_hunks())
+                .clone();
             egui::Frame::new()
                 .fill(palette.bg)
                 .stroke(Stroke::new(1.0, palette.border))
@@ -2755,32 +2869,53 @@ impl DiffViewerApp {
             return;
         }
         if file.binary {
-            ui.colored_label(palette.muted, "Binary file changed (no text diff).");
+            ui.colored_label(palette.muted, "Binary file changed");
             return;
         }
         if file.hunks.is_empty() {
-            ui.colored_label(palette.muted, "No textual changes (mode/rename only).");
+            ui.colored_label(palette.muted, "No textual changes (mode/rename only)");
             return;
         }
         // Plain hunks, same row rendering as the virtualized list.
-        for (hi, hunk) in file.hunks.iter().enumerate() {
-            self.flat_row_ui(
-                ui,
-                &ParsedDiff {
-                    files: vec![file.clone()],
-                },
-                FlatRow::HunkHeader(0, hi),
-                palette,
-            );
+        for hunk in &file.hunks {
+            egui::Frame::new()
+                .fill(palette.hunk_bg)
+                .inner_margin(Margin::symmetric(6, 1))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(hunk.header())
+                            .font(FontId::monospace(12.0))
+                            .color(palette.hunk_fg),
+                    );
+                });
+            let pairs = pair_hunk_indices(hunk);
             match self.view_mode {
                 ViewMode::Unified => {
                     let hidden = whitespace_hidden_lines(hunk, self.ignore_whitespace);
+                    let mut counterpart: Vec<Option<usize>> = vec![None; hunk.lines.len()];
+                    for &(l, r) in &pairs {
+                        if let (Some(l), Some(r)) = (l, r) {
+                            if l != r {
+                                counterpart[l] = Some(r);
+                                counterpart[r] = Some(l);
+                            }
+                        }
+                    }
                     for li in 0..hunk.lines.len() {
                         if hidden.contains(&li) {
                             continue;
                         }
                         let line = &hunk.lines[li];
-                        let ranges = paired_word_ranges(hunk, li);
+                        let ranges = match counterpart[li] {
+                            Some(other) if hunk.lines[other].kind != line.kind => {
+                                if line.kind == LineKind::Removed {
+                                    word_diff_ranges(&line.text, &hunk.lines[other].text).0
+                                } else {
+                                    word_diff_ranges(&hunk.lines[other].text, &line.text).1
+                                }
+                            }
+                            _ => Vec::new(),
+                        };
                         self.diff_line_row(
                             ui,
                             file.display_path(),
@@ -2792,8 +2927,9 @@ impl DiffViewerApp {
                     }
                 }
                 ViewMode::Split => {
-                    let pairs = pair_hunk_lines(hunk);
-                    for (left, right) in pairs {
+                    for &(l, r) in &pairs {
+                        let left = l.map(|i| &hunk.lines[i]);
+                        let right = r.map(|i| &hunk.lines[i]);
                         if self.ignore_whitespace {
                             if let (Some(a), Some(b)) = (left, right) {
                                 if a.kind != b.kind
@@ -2843,7 +2979,6 @@ impl DiffViewerApp {
             }
         }
     }
-
     fn image_ui(&mut self, ui: &mut egui::Ui, idx: usize, file: &FileDiff, palette: &Palette) {
         // Ensure textures exist.
         {
@@ -2891,25 +3026,27 @@ impl DiffViewerApp {
             )
         };
         ui.horizontal_wrapped(|ui| {
-            for (mode, label, tip) in [
+            for (mode, label, tip, icon) in [
                 (
                     ImageViewMode::SideBySide,
                     "Side-by-side",
                     "Show before (base) and after (head) images next to each other",
+                    Icon::Split,
                 ),
                 (
                     ImageViewMode::Slider,
                     "Before/after slider",
                     "Overlay before/after and drag the slider to compare",
+                    Icon::Prev,
                 ),
                 (
                     ImageViewMode::Toggle,
                     "Toggle before/after",
                     "Show one image at a time and flip between before and after",
+                    Icon::Preview,
                 ),
             ] {
-                if ui
-                    .selectable_label(self.image_mode == mode, label)
+                if icon_button(ui, palette, icon, label, self.image_mode == mode)
                     .on_hover_text(tip)
                     .clicked()
                 {
@@ -2934,12 +3071,7 @@ impl DiffViewerApp {
         }
         if base_tex.is_none() && head_tex.is_none() {
             if !loading {
-                ui.colored_label(
-                    palette.muted,
-                    "Binary image changed. Image bytes are not available from this source \
-                     (e.g. a pasted diff carries no image data); compare via Local, GitHub, \
-                     GitLab or Azure to see before/after.",
-                );
+                ui.colored_label(palette.muted, "Binary image changed");
             }
             return;
         }
@@ -3007,28 +3139,28 @@ impl DiffViewerApp {
                         ],
                         Stroke::new(2.0, palette.accent),
                     );
-                    ui.colored_label(palette.muted, "Left of the line: before. Right: after.");
                 } else {
-                    ui.colored_label(
-                        palette.muted,
-                        "Slider needs both before and after images; showing side-by-side instead.",
-                    );
                     self.image_mode = ImageViewMode::SideBySide;
                 }
             }
             ImageViewMode::Toggle => {
-                if ui
-                    .button(if self.image_show_before {
+                if icon_button(
+                    ui,
+                    palette,
+                    Icon::Preview,
+                    if self.image_show_before {
                         "Show after"
                     } else {
                         "Show before"
-                    })
-                    .on_hover_text(if self.image_show_before {
-                        "Show the after (head) image"
-                    } else {
-                        "Show the before (base) image"
-                    })
-                    .clicked()
+                    },
+                    false,
+                )
+                .on_hover_text(if self.image_show_before {
+                    "Show the after (head) image"
+                } else {
+                    "Show the before (base) image"
+                })
+                .clicked()
                 {
                     self.image_show_before = !self.image_show_before;
                 }
@@ -3165,16 +3297,14 @@ impl DiffViewerApp {
         );
         let line_text = text.to_owned();
         response.context_menu(|ui| {
-            if ui
-                .button("Copy line")
+            if icon_button(ui, palette, Icon::Copy, "Copy line", false)
                 .on_hover_text("Copy this whole line to the clipboard")
                 .clicked()
             {
                 ui.ctx().copy_text(line_text.clone());
                 ui.close();
             }
-            if ui
-                .button("Copy selection (Ctrl+C)")
+            if icon_button(ui, palette, Icon::Copy, "Copy selection (Ctrl+C)", false)
                 .on_hover_text("Copy the selected text (Ctrl+C); falls back to the whole line")
                 .clicked()
             {
@@ -3387,7 +3517,8 @@ impl DiffViewerApp {
         save_layout_state(self.split_ratio, self.sidebar_width, self.sidebar_collapsed);
     }
 
-    fn persist_viewed(&self) {
+    fn persist_viewed(&mut self) {
+        self.viewed_version = self.viewed_version.wrapping_add(1);
         let viewed_paths: Vec<String> = self
             .diff
             .files
@@ -3553,6 +3684,319 @@ impl eframe::App for DiffViewerApp {
 fn split_widths(total: f32, ratio: f32) -> (f32, f32) {
     let left = (total * ratio.clamp(0.2, 0.8)).max(0.0);
     (left, (total - left).max(0.0))
+}
+
+/// Small consistent icons for every button/dropdown/menu, drawn with
+/// painter shapes (no emoji/glyph dependence). 16px box, stroke style
+/// like GitHub's Octicons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Icon {
+    Diff,
+    Commit,
+    Prev,
+    Next,
+    Play,
+    Gear,
+    Expand,
+    Collapse,
+    Split,
+    Unified,
+    Search,
+    Files,
+    Sample,
+    Code,
+    Page,
+    Preview,
+    Copy,
+    Check,
+    Folder,
+    Globe,
+    Triangle,
+    Cloud,
+    Clipboard,
+    Dots,
+    EyeOff,
+}
+
+fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let c = rect.center();
+    let st = Stroke::new(1.6, color);
+    let (l, r, t, b) = (c.x - 6.0, c.x + 6.0, c.y - 6.0, c.y + 6.0);
+    match icon {
+        Icon::Diff => {
+            for (i, w) in [12.0f32, 8.0, 10.0].iter().enumerate() {
+                let y = t + 2.0 + i as f32 * 4.5;
+                painter.line_segment([Pos2::new(l, y), Pos2::new(l + w, y)], st);
+            }
+        }
+        Icon::Commit => {
+            painter.line_segment([Pos2::new(l, c.y), Pos2::new(r, c.y)], st);
+            painter.circle_stroke(c, 3.5, st);
+            painter.circle_filled(c, 1.5, color);
+        }
+        Icon::Prev => {
+            painter.line_segment([Pos2::new(c.x + 3.0, t), Pos2::new(c.x - 3.0, c.y)], st);
+            painter.line_segment([Pos2::new(c.x - 3.0, c.y), Pos2::new(c.x + 3.0, b)], st);
+        }
+        Icon::Next => {
+            painter.line_segment([Pos2::new(c.x - 3.0, t), Pos2::new(c.x + 3.0, c.y)], st);
+            painter.line_segment([Pos2::new(c.x + 3.0, c.y), Pos2::new(c.x - 3.0, b)], st);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    Pos2::new(c.x - 4.0, t),
+                    Pos2::new(c.x + 6.0, c.y),
+                    Pos2::new(c.x - 4.0, b),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Gear => {
+            painter.circle_stroke(c, 3.0, st);
+            for i in 0..8 {
+                let a = std::f32::consts::TAU * i as f32 / 8.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                painter.line_segment([c + d * 4.5, c + d * 6.5], st);
+            }
+        }
+        Icon::Expand => {
+            painter.line_segment([Pos2::new(l, c.y + 2.0), Pos2::new(c.x, t + 2.0)], st);
+            painter.line_segment([Pos2::new(c.x, t + 2.0), Pos2::new(r, c.y + 2.0)], st);
+            painter.line_segment([Pos2::new(l, c.y + 6.0), Pos2::new(c.x, c.y + 2.0)], st);
+            painter.line_segment([Pos2::new(c.x, c.y + 2.0), Pos2::new(r, c.y + 6.0)], st);
+        }
+        Icon::Collapse => {
+            painter.line_segment([Pos2::new(l, t + 2.0), Pos2::new(c.x, c.y - 2.0)], st);
+            painter.line_segment([Pos2::new(c.x, c.y - 2.0), Pos2::new(r, t + 2.0)], st);
+            painter.line_segment([Pos2::new(l, c.y + 2.0), Pos2::new(c.x, b - 2.0)], st);
+            painter.line_segment([Pos2::new(c.x, b - 2.0), Pos2::new(r, c.y + 2.0)], st);
+        }
+        Icon::Split => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([Pos2::new(c.x, t), Pos2::new(c.x, b)], st);
+        }
+        Icon::Unified => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 2.0, c.y - 2.0), Pos2::new(r - 2.0, c.y - 2.0)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 2.0, c.y + 2.0), Pos2::new(r - 4.0, c.y + 2.0)],
+                st,
+            );
+        }
+        Icon::Search => {
+            painter.circle_stroke(Pos2::new(c.x - 1.5, c.y - 1.5), 4.5, st);
+            painter.line_segment(
+                [Pos2::new(c.x + 2.0, c.y + 2.0), Pos2::new(r, b)],
+                Stroke::new(2.0, color),
+            );
+        }
+        Icon::Files => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l + 3.0, t), Pos2::new(r, b - 3.0)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l, t + 3.0), Pos2::new(r - 3.0, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Icon::Sample => {
+            // Flask
+            painter.line_segment([Pos2::new(c.x - 2.0, t), Pos2::new(c.x + 2.0, t)], st);
+            painter.line_segment([Pos2::new(c.x - 2.0, t), Pos2::new(l, b)], st);
+            painter.line_segment([Pos2::new(c.x + 2.0, t), Pos2::new(r, b)], st);
+            painter.line_segment([Pos2::new(l, b), Pos2::new(r, b)], st);
+        }
+        Icon::Code => {
+            painter.line_segment([Pos2::new(c.x - 2.0, t), Pos2::new(l, c.y)], st);
+            painter.line_segment([Pos2::new(l, c.y), Pos2::new(c.x - 2.0, b)], st);
+            painter.line_segment([Pos2::new(c.x + 2.0, t), Pos2::new(r, c.y)], st);
+            painter.line_segment([Pos2::new(r, c.y), Pos2::new(c.x + 2.0, b)], st);
+        }
+        Icon::Page => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l + 2.0, t), Pos2::new(r - 2.0, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 4.0, c.y - 2.0), Pos2::new(r - 4.0, c.y - 2.0)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 4.0, c.y + 2.0), Pos2::new(r - 4.0, c.y + 2.0)],
+                st,
+            );
+        }
+        Icon::Preview => {
+            painter.circle_stroke(c, 5.5, st);
+            painter.circle_filled(c, 2.0, color);
+        }
+        Icon::Copy => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l + 3.0, t + 3.0), Pos2::new(r, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([Pos2::new(l, t + 3.0), Pos2::new(l, t)], st);
+            painter.line_segment([Pos2::new(l, t), Pos2::new(r - 3.0, t)], st);
+        }
+        Icon::Check => {
+            painter.line_segment([Pos2::new(l, c.y), Pos2::new(c.x - 1.0, b - 2.0)], st);
+            painter.line_segment([Pos2::new(c.x - 1.0, b - 2.0), Pos2::new(r, t + 1.0)], st);
+        }
+        Icon::Folder => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l, t + 2.0), Pos2::new(r, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([Pos2::new(l, t + 2.0), Pos2::new(c.x - 1.0, t + 2.0)], st);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 1.0, t + 2.0),
+                    Pos2::new(c.x + 1.0, c.y - 1.0),
+                ],
+                st,
+            );
+        }
+        Icon::Globe => {
+            painter.circle_stroke(c, 6.0, st);
+            painter.line_segment([Pos2::new(l, c.y), Pos2::new(r, c.y)], st);
+            painter.line_segment([Pos2::new(c.x, t), Pos2::new(c.x, b)], st);
+        }
+        Icon::Triangle => {
+            painter.line_segment([Pos2::new(c.x, t), Pos2::new(r, b)], st);
+            painter.line_segment([Pos2::new(r, b), Pos2::new(l, b)], st);
+            painter.line_segment([Pos2::new(l, b), Pos2::new(c.x, t)], st);
+        }
+        Icon::Cloud => {
+            painter.circle_stroke(Pos2::new(c.x - 2.0, c.y + 1.0), 3.5, st);
+            painter.circle_stroke(Pos2::new(c.x + 2.5, c.y - 1.0), 4.0, st);
+            painter.line_segment(
+                [Pos2::new(l + 1.0, b - 1.0), Pos2::new(r - 1.0, b - 1.0)],
+                st,
+            );
+        }
+        Icon::Clipboard => {
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l + 2.0, t + 1.0), Pos2::new(r - 2.0, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(c.x - 2.5, t), Pos2::new(c.x + 2.5, t + 3.0)),
+                1.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+        }
+        Icon::Dots => {
+            for dx in [-5.0f32, 0.0, 5.0] {
+                painter.circle_filled(Pos2::new(c.x + dx, c.y), 1.6, color);
+            }
+        }
+        Icon::EyeOff => {
+            painter.circle_stroke(c, 5.5, st);
+            painter.line_segment([Pos2::new(l, b), Pos2::new(r, t)], st);
+        }
+    }
+}
+
+/// Icon + label button (GitHub style), optionally selected/highlighted.
+fn icon_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    icon_button_sized(ui, palette, icon, label, selected, None)
+}
+
+fn icon_button_sized(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    fixed_width: Option<f32>,
+) -> egui::Response {
+    let font = FontId::proportional(14.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
+        .size()
+        .x;
+    let width = fixed_width.unwrap_or(text_w + 16.0 + 22.0);
+    let height = if fixed_width.is_some() { 32.0 } else { 28.0 };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    let painter = ui.painter_at(rect);
+    let fill = if selected {
+        palette.accent
+    } else if response.hovered() {
+        palette.border
+    } else {
+        palette.panel_bg
+    };
+    painter.rect(
+        rect,
+        6.0,
+        fill,
+        Stroke::new(1.0, palette.border),
+        egui::StrokeKind::Inside,
+    );
+    let fg = if selected {
+        Color32::WHITE
+    } else {
+        palette.text
+    };
+    draw_icon(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.min.x + 15.0, rect.center().y),
+            Vec2::splat(16.0),
+        ),
+        icon,
+        fg,
+    );
+    painter.text(
+        Pos2::new(rect.min.x + 27.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    response
+}
+
+/// Standalone 16px icon (e.g. in front of a dropdown or search field).
+fn icon_label(ui: &mut egui::Ui, palette: &Palette, icon: Icon) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 28.0), Sense::hover());
+    draw_icon(&ui.painter_at(rect), rect, icon, palette.muted);
 }
 
 fn swap_button(ui: &mut egui::Ui, enabled: bool, palette: &Palette) -> egui::Response {
@@ -3831,40 +4275,34 @@ fn whitespace_hidden_lines(
     hidden
 }
 
-/// Word-diff ranges for the line at `li`, paired with its counterpart in
-/// the opposite removed/added run.
-fn paired_word_ranges(hunk: &crate::diff::Hunk, li: usize) -> Vec<std::ops::Range<usize>> {
-    let line = &hunk.lines[li];
-    if line.kind == LineKind::Context {
-        return Vec::new();
-    }
-    // Find the runs around li.
-    let mut start = li;
-    while start > 0 && hunk.lines[start - 1].kind != LineKind::Context {
-        start -= 1;
-    }
-    let mut end = li;
-    while end + 1 < hunk.lines.len() && hunk.lines[end + 1].kind != LineKind::Context {
-        end += 1;
-    }
-    let removed: Vec<usize> = (start..=end)
-        .filter(|&i| hunk.lines[i].kind == LineKind::Removed)
-        .collect();
-    let added: Vec<usize> = (start..=end)
-        .filter(|&i| hunk.lines[i].kind == LineKind::Added)
-        .collect();
-    if line.kind == LineKind::Removed {
-        let pos = removed.iter().position(|&i| i == li).unwrap_or(usize::MAX);
-        if let Some(&a) = added.get(pos) {
-            return word_diff_ranges(&line.text, &hunk.lines[a].text).0;
-        }
-    } else {
-        let pos = added.iter().position(|&i| i == li).unwrap_or(usize::MAX);
-        if let Some(&r) = removed.get(pos) {
-            return word_diff_ranges(&hunk.lines[r].text, &line.text).1;
+/// Index version of `pair_hunk_lines`: (base line, head line) pairs.
+fn pair_hunk_indices(hunk: &crate::diff::Hunk) -> Vec<(Option<usize>, Option<usize>)> {
+    let mut rows = Vec::new();
+    let mut i = 0;
+    while i < hunk.lines.len() {
+        match hunk.lines[i].kind {
+            LineKind::Context => {
+                rows.push((Some(i), Some(i)));
+                i += 1;
+            }
+            LineKind::Removed | LineKind::Added => {
+                let start = i;
+                while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Removed {
+                    i += 1;
+                }
+                let removed = start..i;
+                let add_start = i;
+                while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Added {
+                    i += 1;
+                }
+                let added = add_start..i;
+                for j in 0..removed.len().max(added.len()) {
+                    rows.push((removed.clone().nth(j), added.clone().nth(j)));
+                }
+            }
         }
     }
-    Vec::new()
+    rows
 }
 
 pub fn percent_encode(input: &str) -> String {
@@ -4464,5 +4902,25 @@ mod tests {
         assert_eq!(percent_encode("group/project"), "group%2Fproject");
         assert_eq!(encode_path("a b/c.rs"), "a%20b/c.rs");
         assert_eq!(base64_encode(b":pat"), "OnBhdA==");
+    }
+
+    #[test]
+    fn pair_indices_for_huge_hunk() {
+        // 50k removed + 50k added in one hunk: pairing is linear and
+        // indices line up 1:1 (rendering uses these, never rescans).
+        let mut text = String::from(
+            "diff --git a/big.rs b/big.rs\n--- a/big.rs\n+++ b/big.rs\n@@ -1,50000 +1,50000 @@\n",
+        );
+        for i in 0..50_000 {
+            text.push_str(&format!("-old {i}\n"));
+        }
+        for i in 0..50_000 {
+            text.push_str(&format!("+new {i}\n"));
+        }
+        let diff = parse_unified_diff(&text);
+        let pairs = pair_hunk_indices(&diff.files[0].hunks[0]);
+        assert_eq!(pairs.len(), 50_000);
+        assert_eq!(pairs[0], (Some(0), Some(50_000)));
+        assert_eq!(pairs[49_999], (Some(49_999), Some(99_999)));
     }
 }
