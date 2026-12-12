@@ -12,12 +12,11 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine dai nomi branch); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
 - [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
-- [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche) o pulsante esplicito "All files" in cima alla lista per tutte le modifiche insieme, selezione attiva evidenziata
+- [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche); dropdown con icona "All files / Single file" accanto alla barra di ricerca per tutte le modifiche insieme (ricerca disabilitata in All files), nessun duplicato nella sidebar
 - [x] Filtro testuale per percorso file
 - [x] Navigazione file precedente/successivo (pulsanti, frecce, j/k), file selezionato evidenziato
 - [x] Occhio "Viewed" per file, collasso/de-enfasi, progresso "n/m files viewed", nascondi/mostra viewed
 - [x] Diff di esempio incorporato all'avvio
-- [x] Incolla un diff (paste) come fallback universale
 
 ## Fase 2 — Provider
 - [x] Git locale: `git diff base...head` (branch locali e remote-tracking, es. `origin/feature`), fetch opzionale
@@ -29,7 +28,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [~] Click su un commit: selezione e dettaglio; caricamento diff del singolo commit da fare
 - [x] Immagini PNG/JPEG/GIF/WebP/BMP: before/after side-by-side, slider, toggle; aggiunte/cancellate; placeholder se mancano i byte
 - [x] Anteprima Markdown renderizzata (renderer leggero proprio) per file `.md`, toggle Diff/Preview
-- [~] Whole-file e espansione contesto: contesto 3/10/25 per git locale (e generazione Azure); whole-file da local/GitHub/GitLab/Azure, ricostruito dagli hunk per sample/paste
+- [~] Whole-file e espansione contesto: contesto 3/10/25 per git locale (e generazione Azure); whole-file da local/GitHub/GitLab/Azure, ricostruito dagli hunk per sample/patch (drag & drop / CLI `--patch`)
 
 ## Fase 3 — Esperienza di lettura
 - [x] Syntax highlighting leggero (Rust, TypeScript/JavaScript, Python, fallback generico)

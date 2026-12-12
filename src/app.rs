@@ -25,7 +25,6 @@ enum SourceMode {
     GitHub,
     GitLab,
     Azure,
-    Paste,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +58,9 @@ enum Side {
 #[allow(dead_code)] // some fields are only read on one target
 enum DiffOrigin {
     Sample,
-    Paste,
+    /// A patch supplied as text/file (drag & drop, CLI `--patch`,
+    /// MCP `open_diff`); it has no branches.
+    Patch,
     Local {
         repo: String,
         base: String,
@@ -208,7 +209,6 @@ pub struct DiffViewerApp {
     az_head: String,
     /// Session-only, never persisted.
     az_pat: String,
-    paste_text: String,
     // Current comparison
     title: String,
     diff: ParsedDiff,
@@ -293,7 +293,6 @@ impl Default for DiffViewerApp {
             az_base: "main".to_owned(),
             az_head: "feature".to_owned(),
             az_pat: String::new(),
-            paste_text: String::new(),
             title: String::new(),
             diff: ParsedDiff::default(),
             commits: Vec::new(),
@@ -374,7 +373,7 @@ impl DiffViewerApp {
         };
         if let Some(patch) = config.patch_text {
             self.commits.clear();
-            self.set_diff(patch, config.label.clone(), DiffOrigin::Paste);
+            self.set_diff(patch, config.label.clone(), DiffOrigin::Patch);
             return;
         }
         match config.provider.as_str() {
@@ -542,8 +541,8 @@ impl DiffViewerApp {
             return;
         }
         match self.origin.clone() {
-            DiffOrigin::Sample | DiffOrigin::Paste => {
-                // Sample pixels are injected by load_sample(); a pasted
+            DiffOrigin::Sample | DiffOrigin::Patch => {
+                // Sample pixels are injected by load_sample(); a patch
                 // diff carries no image bytes (placeholder is shown).
             }
             DiffOrigin::Local { repo, base, head } => {
@@ -807,14 +806,14 @@ impl DiffViewerApp {
     }
 
     /// Branches of the comparison currently loaded, if it came from a
-    /// two-branch source (sample/pasted diffs have no branches).
+    /// two-branch source (sample/patch diffs have no branches).
     fn loaded_branches(&self) -> Option<(String, String)> {
         let (base, head) = match &self.origin {
             DiffOrigin::Local { base, head, .. }
             | DiffOrigin::GitHub { base, head, .. }
             | DiffOrigin::GitLab { base, head, .. }
             | DiffOrigin::Azure { base, head, .. } => (base, head),
-            DiffOrigin::Sample | DiffOrigin::Paste => return None,
+            DiffOrigin::Sample | DiffOrigin::Patch => return None,
         };
         if base.trim().is_empty() || head.trim().is_empty() {
             None
@@ -831,7 +830,6 @@ impl DiffViewerApp {
             SourceMode::GitHub => (&self.gh_base, &self.gh_head),
             SourceMode::GitLab => (&self.gl_base, &self.gl_head),
             SourceMode::Azure => (&self.az_base, &self.az_head),
-            SourceMode::Paste => return false,
         };
         !base.trim().is_empty() && !head.trim().is_empty()
     }
@@ -864,7 +862,7 @@ impl DiffViewerApp {
                 self.az_base = base;
                 self.az_head = head;
             }
-            DiffOrigin::Sample | DiffOrigin::Paste => return,
+            DiffOrigin::Sample | DiffOrigin::Patch => return,
         }
         self.swap_base_head(ctx);
     }
@@ -879,11 +877,6 @@ impl DiffViewerApp {
             SourceMode::GitHub => self.run_github_compare(ctx),
             SourceMode::GitLab => self.run_gitlab_compare(ctx),
             SourceMode::Azure => self.run_azure_compare(ctx),
-            SourceMode::Paste => {
-                self.status =
-                    "Base/head fields swapped. (A pasted/sample diff itself is unchanged.)"
-                        .to_owned();
-            }
         }
     }
 
@@ -892,7 +885,7 @@ impl DiffViewerApp {
         {
             self.error = Some(
                 "Local repositories are not available in the browser build. \
-                 Use GitHub mode or paste a diff."
+                 Use GitHub/GitLab/Azure DevOps mode, or drag & drop a .patch file."
                     .to_owned(),
             );
         }
@@ -1407,13 +1400,13 @@ impl DiffViewerApp {
             return;
         };
         match self.origin.clone() {
-            DiffOrigin::Sample | DiffOrigin::Paste => {
+            DiffOrigin::Sample | DiffOrigin::Patch => {
                 // Only the hunks are known: reconstruct and label it.
                 let content = file.head_content_from_hunks();
                 self.whole_file_content.insert(
                     file_idx,
                     Ok(format!(
-                        "(reconstructed from diff hunks only — unchanged parts outside the hunks are not available in sample/paste mode)\n{content}"
+                        "(reconstructed from diff hunks only — unchanged parts outside the hunks are not available for sample/patch diffs)\n{content}"
                     )),
                 );
             }
@@ -1657,12 +1650,6 @@ impl DiffViewerApp {
                     "Compare branches in an Azure DevOps repository",
                     Icon::Cloud,
                 ),
-                (
-                    SourceMode::Paste,
-                    "Paste diff",
-                    "Paste unified diff text (or drag & drop a .patch file)",
-                    Icon::Clipboard,
-                ),
             ] {
                 if icon_button(ui, &palette, icon, label, self.mode == mode)
                     .on_hover_text(tip)
@@ -1682,7 +1669,7 @@ impl DiffViewerApp {
                         egui::TextEdit::singleline(&mut self.repo_path)
                             .desired_width(260.0)
                             .hint_text("/path/to/repo"),
-                    ).on_hover_text("Path to the local git repository (desktop only; in the browser use GitHub/GitLab/Azure or paste a diff). Refs can be local or remote-tracking branches, e.g. main vs origin/feature");
+                    ).on_hover_text("Path to the local git repository (desktop only; in the browser use GitHub/GitLab/Azure, or drag & drop a .patch file). Refs can be local or remote-tracking branches, e.g. main vs origin/feature");
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0)).on_hover_text("Base branch/ref (the \u{201c}before\u{201d} side), e.g. main or origin/main");
                     if swap_button(ui, self.swap_available(), &palette)
@@ -1853,30 +1840,6 @@ impl DiffViewerApp {
                     );
                 });
             }
-            SourceMode::Paste => {
-                ui.horizontal_wrapped(|ui| {
-                    if icon_button(ui, &palette, Icon::Clipboard, "Load pasted diff", false)
-                        .on_hover_text("Load the pasted unified diff text below")
-                        .clicked()
-                    {
-                        let text = self.paste_text.clone();
-                        if text.trim().is_empty() {
-                            self.error = Some("Paste a unified diff first.".into());
-                        } else {
-                            self.commits.clear();
-                            self.set_diff(text, "Pasted diff".into(), DiffOrigin::Paste);
-                        }
-                    }
-                });
-                ui.add(
-                    egui::TextEdit::multiline(&mut self.paste_text)
-                        .code_editor()
-                        .desired_rows(6)
-                        .desired_width(f32::INFINITY)
-                        .hint_text("Paste unified diff output here…"),
-                )
-                .on_hover_text("Paste unified diff output here, then click Load pasted diff");
-            }
         }
         // Diff settings bar (GitHub "Files changed" style): summary,
         // view dropdown, diff-settings menu, expand/collapse all, search.
@@ -1996,22 +1959,93 @@ impl DiffViewerApp {
                 self.collapsed_files = (0..self.diff.files.len()).collect();
             }
             ui.separator();
+            // File-scope dropdown (icon + label), right next to the search
+            // bar: "All files" shows every file together in one diff and
+            // disables search; "Single file" shows one file and enables it.
+            // This is the only All-files control (none in the sidebar).
+            let all_files = self.selected.is_none();
+            icon_label(
+                ui,
+                &palette,
+                if all_files { Icon::Files } else { Icon::Page },
+            );
+            let mut scope_choice: Option<bool> = None; // Some(true)=All, Some(false)=Single
+            egui::ComboBox::from_id_salt("file_scope")
+                .selected_text(if all_files {
+                    format!("All files ({files})")
+                } else {
+                    "Single file".to_owned()
+                })
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        icon_label(ui, &palette, Icon::Files);
+                        if ui
+                            .selectable_label(all_files, format!("All files ({files})"))
+                            .on_hover_text(
+                                "Show all files together in the same diff (search disabled)",
+                            )
+                            .clicked()
+                        {
+                            scope_choice = Some(true);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        icon_label(ui, &palette, Icon::Page);
+                        if ui
+                            .selectable_label(!all_files, "Single file")
+                            .on_hover_text(
+                                "Show one file at a time (click a file in the list); search enabled",
+                            )
+                            .clicked()
+                        {
+                            scope_choice = Some(false);
+                        }
+                    });
+                })
+                .response
+                .on_hover_text("File scope: All files together, or a single file");
+            if let Some(want_all) = scope_choice {
+                self.tab = MainTab::Diff;
+                if want_all {
+                    self.selected = None;
+                    self.search_current = None;
+                } else if self.selected.is_none() {
+                    // Enter single-file mode on the first visible file.
+                    self.selected = self.visible_indices().first().copied();
+                }
+            }
+            let search_enabled = self.selected.is_some();
             icon_label(ui, &palette, Icon::Search);
             let search_id = egui::Id::unique("diff_search_box");
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.search_query)
-                    .id(search_id)
-                    .desired_width(220.0)
-                    .hint_text("text to find (Ctrl+F)"),
-            ).on_hover_text("Find text in the diff (Ctrl+F); Enter jumps to the next match");
+            let response = ui
+                .add_enabled(
+                    search_enabled,
+                    egui::TextEdit::singleline(&mut self.search_query)
+                        .id(search_id)
+                        .desired_width(220.0)
+                        .hint_text("text to find (Ctrl+F)"),
+                )
+                .on_hover_text(if search_enabled {
+                    "Find text in the diff (Ctrl+F); Enter jumps to the next match"
+                } else {
+                    "Search is disabled while All files is active \u{2014} switch to Single file to search"
+                });
             if response.changed() {
                 self.search_current = None;
             }
-            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            if search_enabled
+                && response.lost_focus()
+                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+            {
                 self.jump_to_search_match(1);
             }
-            let match_count = self.search_match_count();
-            if !self.search_query.trim().is_empty() {
+            let match_count = if search_enabled {
+                self.search_match_count()
+            } else {
+                0
+            };
+            if search_enabled && !self.search_query.trim().is_empty() {
                 ui.label(format!(
                     "{} match(es){}",
                     match_count,
@@ -2082,29 +2116,11 @@ impl DiffViewerApp {
                     .text(format!("{viewed_count}/{total} files viewed")),
             );
         }
-        // Explicit "see everything together" entry: highlighted while active.
-        // Clicking a file below switches to showing only that file's changes.
-        let total_adds = self.total_additions;
-        let total_dels = self.total_deletions;
-        let all_label = format!("All files ({total})    +{total_adds}  -{total_dels}");
-        if icon_button_sized(
-            ui,
-            &palette,
-            Icon::Files,
-            &all_label,
-            self.selected.is_none(),
-            Some(ui.available_width()),
-        )
-        .on_hover_text("Show every file's changes together")
-        .clicked()
-        {
-            self.selected = None;
-            self.tab = MainTab::Diff;
-        }
         ui.separator();
         // Virtualized file list: only visible rows are drawn, so a
-        // 10,000-file diff scrolls as smoothly as a 10-file one. The
-        // "All files" header above stays outside the scroll area.
+        // 10,000-file diff scrolls as smoothly as a 10-file one.
+        // Clicking a file switches to Single file mode (the All files /
+        // Single file dropdown lives next to the search bar, not here).
         let indices = self.visible_indices();
         let diff = std::mem::take(&mut self.diff);
         egui::ScrollArea::vertical()
@@ -3221,8 +3237,11 @@ impl DiffViewerApp {
 
         // Highlight ranges in priority order (first match wins).
         let mut highlights: Vec<(std::ops::Range<usize>, Color32)> = Vec::new();
-        for range in find_ranges(text, self.search_query.trim()) {
-            highlights.push((range, search_bg));
+        // No search highlighting in All files mode (search disabled there).
+        if self.selected.is_some() {
+            for range in find_ranges(text, self.search_query.trim()) {
+                highlights.push((range, search_bg));
+            }
         }
         let selected = self.selected_text.trim();
         if selected.len() >= 2 && !selected.contains('\n') {
@@ -3438,7 +3457,7 @@ impl DiffViewerApp {
                         "diff --git a/{name} b/{name}\nnew file mode 100644\nBinary files /dev/null and b/{name} differ\n"
                     );
                     self.commits.clear();
-                    self.set_diff(text, format!("Dropped image: {name}"), DiffOrigin::Paste);
+                    self.set_diff(text, format!("Dropped image: {name}"), DiffOrigin::Patch);
                     if let Some(file) = self.diff.files.first_mut() {
                         file.status = FileStatus::Added;
                         file.old_path = None;
@@ -3465,7 +3484,7 @@ impl DiffViewerApp {
                     ));
                 } else {
                     self.commits.clear();
-                    self.set_diff(text, format!("Dropped: {name}"), DiffOrigin::Paste);
+                    self.set_diff(text, format!("Dropped: {name}"), DiffOrigin::Patch);
                 }
             }
             Err(_) => {
@@ -3556,7 +3575,11 @@ impl eframe::App for DiffViewerApp {
 
         // Keyboard shortcuts (when not typing in a text field).
         let typing = ctx.memory(|m| m.focused().is_some());
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+        // Search is disabled in All files mode, so Ctrl+F only focuses
+        // the search box in Single file mode.
+        if self.selected.is_some()
+            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
+        {
             ctx.memory_mut(|m| m.request_focus(egui::Id::unique("diff_search_box")));
         }
         if !typing {
@@ -3713,7 +3736,6 @@ enum Icon {
     Globe,
     Triangle,
     Cloud,
-    Clipboard,
     Dots,
     EyeOff,
 }
@@ -3898,20 +3920,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment(
                 [Pos2::new(l + 1.0, b - 1.0), Pos2::new(r - 1.0, b - 1.0)],
                 st,
-            );
-        }
-        Icon::Clipboard => {
-            painter.rect_stroke(
-                Rect::from_min_max(Pos2::new(l + 2.0, t + 1.0), Pos2::new(r - 2.0, b)),
-                2.0,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                Rect::from_min_max(Pos2::new(c.x - 2.5, t), Pos2::new(c.x + 2.5, t + 3.0)),
-                1.0,
-                st,
-                egui::StrokeKind::Inside,
             );
         }
         Icon::Dots => {

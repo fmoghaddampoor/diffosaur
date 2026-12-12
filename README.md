@@ -46,7 +46,7 @@ trunk build --release      # output statico in dist/
 ```
 
 Nel browser non è possibile accedere a repository locali: usa GitHub,
-GitLab, Azure DevOps oppure incolla/trascina un diff.
+GitLab, Azure DevOps oppure trascina un file `.patch`/`.diff` nella finestra.
 
 ### Deep link web
 
@@ -63,11 +63,10 @@ Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
 
 ## Confrontare due branch
 
-Selettore provider in alto: **Local / GitHub / GitLab / Azure DevOps /
-Paste diff**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
+Selettore provider in alto: **Local / GitHub / GitLab / Azure DevOps**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
 quando entrambi i branch sono presenti; in vista side-by-side sta al
 centro, tra i due pannelli) scambia base e head e ri-esegue il
-confronto (non è mostrato per diff incollati/di esempio, che non hanno branch).
+confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, che non hanno branch).
 
 - **Local** (desktop): percorso del repo + ref base/head. Esegue
   `git diff base...head` (three-dot, come GitHub). I ref possono essere
@@ -85,9 +84,10 @@ confronto (non è mostrato per diff incollati/di esempio, che non hanno branch).
   contenuti base/target (crate `similar`). **Nota:** implementato sulle
   forme documentate dell'API e testato con fixture JSON, ma non ancora
   verificato end-to-end con un'organizzazione/PAT reali.
-- **Paste diff**: incolla l'output di `git diff`. Funziona ovunque.
-  Puoi anche **trascinare** un file `.patch`/`.diff`, un'immagine, o
-  (desktop) la cartella di un repo nella finestra.
+- **Drag & drop**: **trascina** un file `.patch`/`.diff`, un'immagine, o
+  (desktop) la cartella di un repo nella finestra. (La modalità
+  "incolla diff" non c'è più nella GUI; da CLI/MCP resta `--patch` /
+  `open_diff` per gli strumenti AI.)
 
 ### Token per repository privati (opzionali)
 
@@ -143,9 +143,12 @@ d'ambiente `DIFFOSAUR_TOKEN`.
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
   campo **Jump to file**, click per un singolo file o tutti, navigazione Prev/Next
   (pulsanti, frecce, `j`/`k`), file selezionato evidenziato.
-- **Selezione file**: clicca un file nella lista per vedere solo le sue
-  modifiche; il pulsante **"All files"** in cima alla lista (evidenziato
-  quando attivo) mostra tutte le modifiche insieme.
+- **Selezione file**: il dropdown con icona **All files / Single file**
+  accanto alla barra di ricerca sceglie la modalità: **All files** mostra
+  tutti i file insieme nello stesso diff e disabilita la ricerca (campo
+  grigio, tooltip esplicativo); **Single file** mostra un solo file e
+  riabilita la ricerca. Cliccare un file nella lista passa
+  automaticamente a Single file. Nessun duplicato nella sidebar.
 - **Occhio "Viewed"** disegnato in GPU: marca i file visti, li collassa
   e de-enfatizza, mostra il progresso `n/m files viewed`, opzione per
   nasconderli. Lo stato è persistente (file locale sul desktop,
@@ -157,7 +160,7 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   I byte arrivano da `git show ref:path` (locale), contents API raw
   (GitHub), files raw (GitLab) o items (Azure) e sono decodificati con
   il crate `image` e caricati come texture GPU. Se la sorgente non ha i
-  byte (es. diff incollato) viene mostrato un placeholder esplicito.
+  byte (es. diff da file `.patch` trascinato) viene mostrato un placeholder esplicito.
 - **Markdown**: per i file `.md` cambiati, toggle Diff/Preview con
   anteprima renderizzata (renderer leggero proprio: titoli, grassetto/
   corsivo/codice, liste, citazioni, blocchi di codice, link come testo).
@@ -178,7 +181,9 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   generazione Azure; le API compare di GitHub/GitLab hanno contesto
   fisso) e vista dell'intero file head per il file selezionato.
 - **Ricerca nel diff**: conteggio match, highlight, Prev/Next match
-  con salto al file giusto. Ctrl+F mette a fuoco la ricerca.
+  con salto al file giusto. Ctrl+F mette a fuoco la ricerca. La ricerca
+  è disabilitata in modalità All files (dropdown accanto alla barra di
+  ricerca): passa a Single file per cercare.
 - **Diff enormi / performance**: lista righe di testo virtualizzata
   (`show_viewport` + offset in cache + ricerca binaria del viewport) e
   lista file virtualizzata (`show_rows`): vengono disegnate solo le
