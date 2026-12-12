@@ -1,0 +1,52 @@
+# Roadmap — Diffosaur
+
+Stato aggiornato alla v1. Legenda: `[x]` fatto · `[~]` parziale · `[ ]` da fare.
+I parziali sono spiegati nel README (sezione "Limiti noti della v1").
+
+## Fase 1 — Core
+- [x] Rust + egui + wgpu, rendering solo GPU (feature `glow`/OpenGL non abilitata)
+- [x] Stesso codice per desktop nativo e browser (WebAssembly + trunk)
+- [x] Vista unificata e side-by-side, toggle ben visibile
+- [x] Tema chiaro e scuro (colori stile GitHub), toggle
+- [x] Swap base/head con un click (ri-esegue il confronto; per paste/sample scambia i campi)
+- [x] Lista file con statistiche +/-, click per singolo file o tutti i file
+- [x] Filtro testuale per percorso file
+- [x] Navigazione file precedente/successivo (pulsanti, frecce, j/k), file selezionato evidenziato
+- [x] Occhio "Viewed" per file, collasso/de-enfasi, progresso "n/m files viewed", nascondi/mostra viewed
+- [x] Diff di esempio incorporato all'avvio
+- [x] Incolla un diff (paste) come fallback universale
+
+## Fase 2 — Provider
+- [x] Git locale: `git diff base...head` (branch locali e remote-tracking, es. `origin/feature`), fetch opzionale
+- [x] GitHub: compare API (diff + commit), immagini e whole-file via contents API
+- [x] GitLab: compare API, istanza self-hosted configurabile, immagini/whole-file via files raw
+- [~] Azure DevOps: commits + changes via REST 7.1, diff generati dai contenuti con `similar`, immagini via items; da verificare end-to-end con org/PAT reali (test unitari sulle fixture JSON)
+- [x] Token opzionali GitHub/GitLab/Azure PAT: solo in memoria di sessione, mai su disco/log
+- [x] Lista commit stile Azure DevOps (hash breve, autore, data, oggetto, conteggio, tab Commits)
+- [~] Click su un commit: selezione e dettaglio; caricamento diff del singolo commit da fare
+- [x] Immagini PNG/JPEG/GIF/WebP/BMP: before/after side-by-side, slider, toggle; aggiunte/cancellate; placeholder se mancano i byte
+- [x] Anteprima Markdown renderizzata (renderer leggero proprio) per file `.md`, toggle Diff/Preview
+- [~] Whole-file e espansione contesto: contesto 3/10/25 per git locale (e generazione Azure); whole-file da local/GitHub/GitLab/Azure, ricostruito dagli hunk per sample/paste
+
+## Fase 3 — Esperienza di lettura
+- [x] Syntax highlighting leggero (Rust, TypeScript/JavaScript, Python, fallback generico)
+- [x] Word-level diff sulle righe accoppiate
+- [~] Selezione testo: drag (anche multi-riga tra label egui), doppio click parola, Ctrl/Cmd+C, menu tasto destro "Copy line"; limiti egui documentati nel README
+- [x] Evidenziazione delle altre occorrenze del testo selezionato
+- [~] Ignora whitespace: `-w` per git locale; filtro coppie whitespace-only per gli altri provider
+- [x] Ricerca nel diff: conteggio match, highlight, prev/next con salto al file
+
+## Fase 4 — Power
+- [x] Drag & drop: file `.patch`/`.diff`, immagini, cartella repo (desktop); overlay durante il trascinamento
+- [~] Diff enormi fluidi: lista righe virtualizzata (`show_viewport`, solo righe visibili); viste speciali (immagini/preview/whole-file) non virtualizzate
+- [~] Apri in VS Code: `code -g path:line` in locale desktop; link github.dev per GitHub; altri provider non supportati
+- [x] Scorciatoie tastiera: j/k/frecce file, u/s vista, t tema, Ctrl+F ricerca
+- [x] Stato "viewed" persistente (file locale desktop / localStorage web; mai token)
+
+## Fase 5 — Integrazione AI tool
+- [x] CLI `compare` per local/GitHub/GitLab/Azure, `--patch`, `--theme`, `--view`
+- [x] CLI `--summary` headless: JSON su stdout senza GUI (Azure: senza conteggi +/-)
+- [x] CLI `--help`
+- [x] Server MCP su stdio (`diffosaur mcp`): `compare_branches`, `open_diff`
+- [x] Deep link web: `?provider=github&repo=owner/repo&base=main&head=feature&theme=dark&view=split`
+- [x] Snippet di configurazione MCP per Claude Code, Codex, Antigravity, Orca (nel README)

@@ -1,0 +1,3682 @@
+//! The egui application: toolbar, file sidebar, diff/commits views.
+//! Everything is drawn by egui and tessellated for the wgpu renderer,
+//! on desktop and in the browser alike.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+
+use eframe::egui::{
+    self, Align, Color32, FontId, Layout, Margin, Pos2, Rect, RichText, Sense, Stroke,
+    TextWrapMode, TextureHandle, TextureOptions, Vec2,
+};
+
+use crate::cli::LaunchConfig;
+use crate::diff::{
+    pair_hunk_lines, parse_unified_diff, CommitInfo, DiffLine, FileDiff, FileStatus, LineKind,
+    ParsedDiff,
+};
+use crate::markdown::render_markdown;
+use crate::sample::{sample_commits, sample_logo_pixels, SAMPLE_DIFF, SAMPLE_TITLE};
+use crate::syntax::{find_ranges, tokenize, word_diff_ranges, Language, SyntaxColors};
+use crate::theme::Palette;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SourceMode {
+    Local,
+    GitHub,
+    GitLab,
+    Azure,
+    Paste,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ViewMode {
+    Unified,
+    Split,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MainTab {
+    Diff,
+    Commits,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImageViewMode {
+    SideBySide,
+    Slider,
+    Toggle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    Base,
+    Head,
+}
+
+/// Where the currently shown diff came from; decides how image bytes
+/// for changed image files can be obtained.
+#[derive(Debug, Clone)]
+#[allow(dead_code)] // some fields are only read on one target
+enum DiffOrigin {
+    Sample,
+    Paste,
+    Local {
+        repo: String,
+        base: String,
+        head: String,
+    },
+    GitHub {
+        owner_repo: String,
+        base: String,
+        head: String,
+    },
+    GitLab {
+        instance: String,
+        project: String,
+        base: String,
+        head: String,
+    },
+    Azure {
+        #[allow(dead_code)]
+        org: String,
+        project: String,
+        repo: String,
+        base: String,
+        head: String,
+    },
+}
+
+#[derive(Debug, Clone)]
+struct DecodedImage {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+#[derive(Default)]
+struct FileImages {
+    base: Option<DecodedImage>,
+    head: Option<DecodedImage>,
+    base_tex: Option<TextureHandle>,
+    head_tex: Option<TextureHandle>,
+    error: Option<String>,
+    loading: bool,
+}
+
+#[allow(dead_code)] // DroppedFile is only constructed on wasm
+enum FetchMsg {
+    Diff {
+        label: String,
+        origin: DiffOrigin,
+        result: Result<String, String>,
+    },
+    Commits(Result<Vec<CommitInfo>, String>),
+    Image {
+        file: usize,
+        side: Side,
+        result: Result<DecodedImage, String>,
+    },
+    DiffAndCommits {
+        label: String,
+        origin: DiffOrigin,
+        result: Result<(String, Vec<CommitInfo>), String>,
+    },
+    WholeFile {
+        file: usize,
+        result: Result<String, String>,
+    },
+    AzureChanges {
+        label: String,
+        origin: DiffOrigin,
+        result: Result<Vec<AzureChange>, String>,
+    },
+    AzureFileContent {
+        index: usize,
+        side: Side,
+        result: Result<Vec<u8>, String>,
+    },
+    DroppedFile {
+        name: String,
+        result: Result<Vec<u8>, String>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct AzureChange {
+    pub path: String,
+    pub change_type: String,
+}
+
+/// Accumulates Azure per-file contents until the diff can be assembled.
+struct AzurePending {
+    label: String,
+    origin: DiffOrigin,
+    changes: Vec<AzureChange>,
+    base_contents: HashMap<usize, Result<Vec<u8>, String>>,
+    head_contents: HashMap<usize, Result<Vec<u8>, String>>,
+    remaining: usize,
+}
+
+/// One flattened, fixed-height row of the virtualized diff list.
+#[derive(Debug, Clone, Copy)]
+enum FlatRow {
+    FileHeader(usize),
+    HunkHeader(usize, usize),
+    Unified(usize, usize, usize),
+    Split(usize, usize, usize),
+    Note(usize),
+}
+
+impl FlatRow {
+    fn height(&self) -> f32 {
+        match self {
+            FlatRow::FileHeader(_) => 32.0,
+            FlatRow::HunkHeader(..) => 20.0,
+            FlatRow::Unified(..) | FlatRow::Split(..) => 18.0,
+            FlatRow::Note(_) => 40.0,
+        }
+    }
+}
+
+pub struct DiffViewerApp {
+    dark: bool,
+    mode: SourceMode,
+    view_mode: ViewMode,
+    tab: MainTab,
+    // Inputs
+    repo_path: String,
+    local_base: String,
+    local_head: String,
+    fetch_first: bool,
+    gh_owner_repo: String,
+    gh_base: String,
+    gh_head: String,
+    /// Session-only, never persisted.
+    gh_token: String,
+    gl_instance: String,
+    gl_project: String,
+    gl_base: String,
+    gl_head: String,
+    /// Session-only, never persisted.
+    gl_token: String,
+    az_org: String,
+    az_project: String,
+    az_repo: String,
+    az_base: String,
+    az_head: String,
+    /// Session-only, never persisted.
+    az_pat: String,
+    paste_text: String,
+    // Current comparison
+    title: String,
+    diff: ParsedDiff,
+    commits: Vec<CommitInfo>,
+    selected_commit: Option<usize>,
+    origin: DiffOrigin,
+    // Review state
+    selected: Option<usize>,
+    filter: String,
+    viewed: Vec<bool>,
+    hide_viewed: bool,
+    md_preview: HashSet<usize>,
+    images: HashMap<usize, FileImages>,
+    image_mode: ImageViewMode,
+    image_slider: f32,
+    image_show_before: bool,
+    ignore_whitespace: bool,
+    context_lines: u32,
+    search_query: String,
+    search_current: Option<usize>,
+    search_scroll_pending: bool,
+    selected_text: String,
+    whole_file: HashSet<usize>,
+    whole_file_content: HashMap<usize, Result<String, String>>,
+    azure_pending: Option<AzurePending>,
+    diff_version: u64,
+    flat_rows: Vec<FlatRow>,
+    flat_key: u64,
+    launch: Option<LaunchConfig>,
+    // Async / status
+    status: String,
+    error: Option<String>,
+    pending: usize,
+    tx: mpsc::Sender<FetchMsg>,
+    rx: mpsc::Receiver<FetchMsg>,
+    last_ctx: Option<egui::Context>,
+}
+
+impl Default for DiffViewerApp {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel();
+        let mut app = Self {
+            dark: true,
+            mode: SourceMode::Local,
+            view_mode: ViewMode::Unified,
+            tab: MainTab::Diff,
+            repo_path: ".".to_owned(),
+            local_base: "main".to_owned(),
+            local_head: "origin/feature".to_owned(),
+            fetch_first: false,
+            gh_owner_repo: "emilk/egui".to_owned(),
+            gh_base: "master".to_owned(),
+            gh_head: "master".to_owned(),
+            gh_token: String::new(),
+            gl_instance: "https://gitlab.com".to_owned(),
+            gl_project: "gitlab-org/gitlab".to_owned(),
+            gl_base: "master".to_owned(),
+            gl_head: "master".to_owned(),
+            gl_token: String::new(),
+            az_org: String::new(),
+            az_project: String::new(),
+            az_repo: String::new(),
+            az_base: "main".to_owned(),
+            az_head: "feature".to_owned(),
+            az_pat: String::new(),
+            paste_text: String::new(),
+            title: String::new(),
+            diff: ParsedDiff::default(),
+            commits: Vec::new(),
+            selected_commit: None,
+            origin: DiffOrigin::Sample,
+            selected: None,
+            filter: String::new(),
+            viewed: Vec::new(),
+            hide_viewed: false,
+            md_preview: HashSet::new(),
+            images: HashMap::new(),
+            image_mode: ImageViewMode::SideBySide,
+            image_slider: 0.5,
+            image_show_before: false,
+            ignore_whitespace: false,
+            context_lines: 3,
+            search_query: String::new(),
+            search_current: None,
+            search_scroll_pending: false,
+            selected_text: String::new(),
+            whole_file: HashSet::new(),
+            whole_file_content: HashMap::new(),
+            azure_pending: None,
+            diff_version: 0,
+            flat_rows: Vec::new(),
+            flat_key: u64::MAX,
+            launch: None,
+            status: String::new(),
+            error: None,
+            pending: 0,
+            tx,
+            rx,
+            last_ctx: None,
+        };
+        app.load_sample();
+        app
+    }
+}
+
+impl DiffViewerApp {
+    pub fn new(_cc: &eframe::CreationContext<'_>) -> Self {
+        Self::default()
+    }
+
+    pub fn with_launch_config(mut self, config: LaunchConfig) -> Self {
+        self.dark = config.dark;
+        if config.split_view {
+            self.view_mode = ViewMode::Split;
+        }
+        self.launch = Some(config);
+        self
+    }
+
+    /// Apply CLI / deep-link launch parameters on the first frame
+    /// (a Context is needed for the async providers).
+    fn handle_launch_config(&mut self, ctx: &egui::Context) {
+        let Some(config) = self.launch.take() else {
+            return;
+        };
+        if let Some(patch) = config.patch_text {
+            self.commits.clear();
+            self.set_diff(patch, config.label.clone(), DiffOrigin::Paste);
+            return;
+        }
+        match config.provider.as_str() {
+            "github" => {
+                self.mode = SourceMode::GitHub;
+                if let Some(repo) = config.repo {
+                    self.gh_owner_repo = repo;
+                }
+                if let Some(base) = config.base {
+                    self.gh_base = base;
+                }
+                if let Some(head) = config.head {
+                    self.gh_head = head;
+                }
+                self.run_github_compare(ctx);
+            }
+            "gitlab" => {
+                self.mode = SourceMode::GitLab;
+                if let Some(instance) = config.instance {
+                    self.gl_instance = instance;
+                }
+                if let Some(repo) = config.repo {
+                    self.gl_project = repo;
+                }
+                if let Some(base) = config.base {
+                    self.gl_base = base;
+                }
+                if let Some(head) = config.head {
+                    self.gl_head = head;
+                }
+                self.run_gitlab_compare(ctx);
+            }
+            "azure" => {
+                self.mode = SourceMode::Azure;
+                if let Some(org) = config.org {
+                    self.az_org = org;
+                }
+                if let Some(project) = config.project {
+                    self.az_project = project;
+                }
+                if let Some(repo) = config.repo {
+                    self.az_repo = repo;
+                }
+                if let Some(base) = config.base {
+                    self.az_base = base;
+                }
+                if let Some(head) = config.head {
+                    self.az_head = head;
+                }
+                self.run_azure_compare(ctx);
+            }
+            _ => {
+                self.mode = SourceMode::Local;
+                if let Some(repo) = config.repo {
+                    self.repo_path = repo;
+                }
+                if let Some(base) = config.base {
+                    self.local_base = base;
+                }
+                if let Some(head) = config.head {
+                    self.local_head = head;
+                }
+                self.run_local_compare();
+            }
+        }
+    }
+
+    fn palette(&self) -> Palette {
+        if self.dark {
+            Palette::dark()
+        } else {
+            Palette::light()
+        }
+    }
+
+    fn load_sample(&mut self) {
+        self.commits = sample_commits();
+        self.selected_commit = None;
+        self.set_diff(
+            SAMPLE_DIFF.to_owned(),
+            SAMPLE_TITLE.to_owned(),
+            DiffOrigin::Sample,
+        );
+        // Synthetic before/after pixels so the image viewer works offline.
+        if let Some(idx) = self.diff.files.iter().position(FileDiff::is_image) {
+            let (w, h, before, after) = sample_logo_pixels();
+            self.images.insert(
+                idx,
+                FileImages {
+                    base: Some(DecodedImage {
+                        width: w,
+                        height: h,
+                        rgba: before,
+                    }),
+                    head: Some(DecodedImage {
+                        width: w,
+                        height: h,
+                        rgba: after,
+                    }),
+                    ..Default::default()
+                },
+            );
+        }
+        self.status = "Sample diff loaded. Compare your own branches above.".to_owned();
+    }
+
+    fn set_diff(&mut self, text: String, title: String, origin: DiffOrigin) {
+        self.diff = parse_unified_diff(&text);
+        self.title = title;
+        self.origin = origin;
+        self.selected = None;
+        self.viewed = vec![false; self.diff.files.len()];
+        self.md_preview.clear();
+        self.whole_file.clear();
+        self.whole_file_content.clear();
+        self.search_current = None;
+        self.images.clear();
+        self.tab = MainTab::Diff;
+        self.error = None;
+        self.diff_version = self.diff_version.wrapping_add(1);
+        if self.diff.files.is_empty() {
+            self.status = "No differences found (empty diff).".to_owned();
+        } else {
+            self.status = format!(
+                "{} file(s) changed, +{} -{}",
+                self.diff.files.len(),
+                self.diff.total_additions(),
+                self.diff.total_deletions()
+            );
+        }
+        self.restore_viewed();
+        self.load_images_for_current_diff();
+    }
+
+    /// Fetch/decode before/after bytes for every changed image file,
+    /// using whatever source the current diff came from.
+    fn load_images_for_current_diff(&mut self) {
+        let image_files: Vec<(usize, FileStatus, Option<String>, Option<String>)> = self
+            .diff
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.is_image())
+            .map(|(i, f)| (i, f.status, f.old_path.clone(), f.new_path.clone()))
+            .collect();
+        if image_files.is_empty() {
+            return;
+        }
+        match self.origin.clone() {
+            DiffOrigin::Sample | DiffOrigin::Paste => {
+                // Sample pixels are injected by load_sample(); a pasted
+                // diff carries no image bytes (placeholder is shown).
+            }
+            DiffOrigin::Local { repo, base, head } => {
+                for (idx, status, old_path, new_path) in image_files {
+                    let mut entry = FileImages::default();
+                    if status != FileStatus::Added {
+                        if let Some(path) = &old_path {
+                            match local_git_show(&repo, &base, path) {
+                                Ok(bytes) => match decode_image(&bytes) {
+                                    Ok(img) => entry.base = Some(img),
+                                    Err(e) => entry.error = Some(e),
+                                },
+                                Err(e) => entry.error = Some(e),
+                            }
+                        }
+                    }
+                    if status != FileStatus::Deleted {
+                        if let Some(path) = &new_path {
+                            match local_git_show(&repo, &head, path) {
+                                Ok(bytes) => match decode_image(&bytes) {
+                                    Ok(img) => entry.head = Some(img),
+                                    Err(e) => entry.error = Some(e),
+                                },
+                                Err(e) => entry.error = Some(e),
+                            }
+                        }
+                    }
+                    self.images.insert(idx, entry);
+                }
+            }
+            DiffOrigin::GitHub {
+                owner_repo,
+                base,
+                head,
+            } => {
+                let Some(ctx) = self.last_ctx.clone() else {
+                    return;
+                };
+                for (idx, status, old_path, new_path) in image_files {
+                    let mut entry = FileImages {
+                        loading: true,
+                        ..Default::default()
+                    };
+                    let mut requests = Vec::new();
+                    if status != FileStatus::Added {
+                        if let Some(path) = old_path {
+                            requests.push((Side::Base, path, base.clone()));
+                        }
+                    }
+                    if status != FileStatus::Deleted {
+                        if let Some(path) = new_path {
+                            requests.push((Side::Head, path, head.clone()));
+                        }
+                    }
+                    if requests.is_empty() {
+                        entry.loading = false;
+                    }
+                    self.images.insert(idx, entry);
+                    for (side, path, git_ref) in requests {
+                        self.pending += 1;
+                        let url = format!(
+                            "https://api.github.com/repos/{}/contents/{}?ref={}",
+                            owner_repo,
+                            encode_path(&path),
+                            percent_encode(&git_ref)
+                        );
+                        let mut request = ehttp::Request::get(url);
+                        request
+                            .headers
+                            .insert("Accept", "application/vnd.github.raw+json");
+                        request.headers.insert("X-GitHub-Api-Version", "2022-11-28");
+                        request.headers.insert("User-Agent", "diffosaur");
+                        if !self.gh_token.trim().is_empty() {
+                            request.headers.insert(
+                                "Authorization",
+                                &format!("Bearer {}", self.gh_token.trim()),
+                            );
+                        }
+                        let tx = self.tx.clone();
+                        let ctx = ctx.clone();
+                        ehttp::fetch(request, move |result| {
+                            let decoded = result
+                                .map_err(|e| format!("GitHub image fetch failed: {e}"))
+                                .and_then(|resp| {
+                                    if resp.ok {
+                                        decode_image(&resp.bytes)
+                                    } else {
+                                        Err(format!(
+                                            "GitHub returned {} {} for image",
+                                            resp.status, resp.status_text
+                                        ))
+                                    }
+                                });
+                            let _ = tx.send(FetchMsg::Image {
+                                file: idx,
+                                side,
+                                result: decoded,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+            }
+            DiffOrigin::GitLab {
+                instance,
+                project,
+                base,
+                head,
+            } => {
+                let Some(ctx) = self.last_ctx.clone() else {
+                    return;
+                };
+                for (idx, status, old_path, new_path) in image_files {
+                    let mut requests = Vec::new();
+                    if status != FileStatus::Added {
+                        if let Some(path) = old_path {
+                            requests.push((Side::Base, path, base.clone()));
+                        }
+                    }
+                    if status != FileStatus::Deleted {
+                        if let Some(path) = new_path {
+                            requests.push((Side::Head, path, head.clone()));
+                        }
+                    }
+                    self.images.insert(
+                        idx,
+                        FileImages {
+                            loading: !requests.is_empty(),
+                            ..Default::default()
+                        },
+                    );
+                    for (side, path, git_ref) in requests {
+                        self.pending += 1;
+                        let url = format!(
+                            "{}/api/v4/projects/{}/repository/files/{}/raw?ref={}",
+                            instance,
+                            percent_encode(&project),
+                            percent_encode(&path),
+                            percent_encode(&git_ref)
+                        );
+                        let mut request = ehttp::Request::get(url);
+                        request.headers.insert("User-Agent", "diffosaur");
+                        if !self.gl_token.trim().is_empty() {
+                            request
+                                .headers
+                                .insert("PRIVATE-TOKEN", self.gl_token.trim());
+                        }
+                        let tx = self.tx.clone();
+                        let ctx = ctx.clone();
+                        ehttp::fetch(request, move |result| {
+                            let decoded = result
+                                .map_err(|e| format!("GitLab image fetch failed: {e}"))
+                                .and_then(|resp| {
+                                    if resp.ok {
+                                        decode_image(&resp.bytes)
+                                    } else {
+                                        Err(provider_http_error("GitLab", &resp))
+                                    }
+                                });
+                            let _ = tx.send(FetchMsg::Image {
+                                file: idx,
+                                side,
+                                result: decoded,
+                            });
+                            ctx.request_repaint();
+                        });
+                    }
+                }
+            }
+            DiffOrigin::Azure { .. } => {
+                // Image bytes are fetched with the file contents and
+                // injected by finish_azure_compare().
+            }
+        }
+    }
+
+    fn poll_messages(&mut self, ctx: &egui::Context) {
+        while let Ok(msg) = self.rx.try_recv() {
+            self.pending = self.pending.saturating_sub(1);
+            match msg {
+                FetchMsg::Diff {
+                    label,
+                    origin,
+                    result,
+                } => match result {
+                    Ok(text) => self.set_diff(text, label, origin),
+                    Err(e) => self.error = Some(e),
+                },
+                FetchMsg::Commits(result) => match result {
+                    Ok(commits) => {
+                        self.commits = commits;
+                        self.selected_commit = None;
+                    }
+                    Err(e) => {
+                        self.commits.clear();
+                        self.status = format!("Commits unavailable: {e}");
+                    }
+                },
+                FetchMsg::DiffAndCommits {
+                    label,
+                    origin,
+                    result,
+                } => match result {
+                    Ok((text, commits)) => {
+                        self.commits = commits;
+                        self.selected_commit = None;
+                        self.set_diff(text, label, origin);
+                    }
+                    Err(e) => self.error = Some(e),
+                },
+                FetchMsg::WholeFile { file, result } => {
+                    self.whole_file_content.insert(file, result);
+                }
+                FetchMsg::AzureChanges {
+                    label,
+                    origin,
+                    result,
+                } => match result {
+                    Ok(changes) => self.start_azure_content_fetches(ctx, label, origin, changes),
+                    Err(e) => self.error = Some(e),
+                },
+                FetchMsg::AzureFileContent {
+                    index,
+                    side,
+                    result,
+                } => {
+                    let mut done = false;
+                    if let Some(pending) = self.azure_pending.as_mut() {
+                        match side {
+                            Side::Base => {
+                                pending.base_contents.insert(index, result);
+                            }
+                            Side::Head => {
+                                pending.head_contents.insert(index, result);
+                            }
+                        }
+                        pending.remaining = pending.remaining.saturating_sub(1);
+                        done = pending.remaining == 0;
+                    }
+                    if done {
+                        self.finish_azure_compare();
+                    }
+                }
+                FetchMsg::DroppedFile { name, result } => match result {
+                    Ok(bytes) => self.handle_dropped_bytes(&name, bytes),
+                    Err(e) => self.error = Some(format!("Could not read dropped file {name}: {e}")),
+                },
+                FetchMsg::Image { file, side, result } => {
+                    let entry = self.images.entry(file).or_default();
+                    entry.loading = false;
+                    match result {
+                        Ok(img) => match side {
+                            Side::Base => entry.base = Some(img),
+                            Side::Head => entry.head = Some(img),
+                        },
+                        Err(e) => entry.error = Some(e),
+                    }
+                }
+            }
+        }
+    }
+
+    fn swap_base_head(&mut self, ctx: &egui::Context) {
+        std::mem::swap(&mut self.local_base, &mut self.local_head);
+        std::mem::swap(&mut self.gh_base, &mut self.gh_head);
+        std::mem::swap(&mut self.gl_base, &mut self.gl_head);
+        std::mem::swap(&mut self.az_base, &mut self.az_head);
+        match self.mode {
+            SourceMode::Local => self.run_local_compare(),
+            SourceMode::GitHub => self.run_github_compare(ctx),
+            SourceMode::GitLab => self.run_gitlab_compare(ctx),
+            SourceMode::Azure => self.run_azure_compare(ctx),
+            SourceMode::Paste => {
+                self.status =
+                    "Base/head fields swapped. (A pasted/sample diff itself is unchanged.)"
+                        .to_owned();
+            }
+        }
+    }
+
+    fn run_local_compare(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.error = Some(
+                "Local repositories are not available in the browser build. \
+                 Use GitHub mode or paste a diff."
+                    .to_owned(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.error = None;
+            let repo = self.repo_path.trim().to_owned();
+            let base = self.local_base.trim().to_owned();
+            let head = self.local_head.trim().to_owned();
+            if repo.is_empty() || base.is_empty() || head.is_empty() {
+                self.error = Some("Fill in repo path, base ref and head ref.".to_owned());
+                return;
+            }
+            if self.fetch_first {
+                if let Err(e) = run_git(&repo, &["fetch", "--all", "--prune"]) {
+                    self.error = Some(format!("git fetch failed: {e}"));
+                    return;
+                }
+            }
+            // Three-dot diff, like GitHub: changes on head since the
+            // merge-base with base. Refs may be local branches or
+            // remote-tracking branches (e.g. `main` vs `origin/feature`).
+            let range = format!("{base}...{head}");
+            let context_arg = format!("-U{}", self.context_lines);
+            let mut diff_args = vec!["diff", "--no-color", &context_arg];
+            if self.ignore_whitespace {
+                diff_args.push("-w");
+            }
+            diff_args.push(&range);
+            match run_git(&repo, &diff_args) {
+                Ok(text) => {
+                    let label = format!("{repo}: {base} … {head}");
+                    // Commits in head that are not in base (two-dot).
+                    let log_range = format!("{base}..{head}");
+                    match run_git(
+                        &repo,
+                        &[
+                            "log",
+                            "--date=short",
+                            "--format=%h%x1f%an%x1f%ad%x1f%s",
+                            &log_range,
+                        ],
+                    ) {
+                        Ok(log) => {
+                            self.commits = parse_git_log(&log);
+                            self.selected_commit = None;
+                        }
+                        Err(e) => {
+                            self.commits.clear();
+                            self.status = format!("Commits unavailable: {e}");
+                        }
+                    }
+                    self.set_diff(text, label, DiffOrigin::Local { repo, base, head });
+                }
+                Err(e) => self.error = Some(format!("git diff failed: {e}")),
+            }
+        }
+    }
+
+    fn run_github_compare(&mut self, ctx: &egui::Context) {
+        self.error = None;
+        let owner_repo = self.gh_owner_repo.trim().trim_matches('/').to_owned();
+        let base = self.gh_base.trim().to_owned();
+        let head = self.gh_head.trim().to_owned();
+        if owner_repo.split('/').count() != 2 || base.is_empty() || head.is_empty() {
+            self.error =
+                Some("Fill in owner/repo (e.g. emilk/egui), base branch and head branch.".into());
+            return;
+        }
+        let url = format!(
+            "https://api.github.com/repos/{}/compare/{}...{}",
+            owner_repo,
+            percent_encode(&base),
+            percent_encode(&head)
+        );
+        let label = format!("{owner_repo}: {base} … {head}");
+        let origin = DiffOrigin::GitHub {
+            owner_repo: owner_repo.clone(),
+            base: base.clone(),
+            head: head.clone(),
+        };
+
+        // Request 1: the unified diff.
+        self.pending += 1;
+        {
+            let mut request = ehttp::Request::get(url.clone());
+            request
+                .headers
+                .insert("Accept", "application/vnd.github.diff");
+            request.headers.insert("X-GitHub-Api-Version", "2022-11-28");
+            request.headers.insert("User-Agent", "diffosaur");
+            if !self.gh_token.trim().is_empty() {
+                request
+                    .headers
+                    .insert("Authorization", &format!("Bearer {}", self.gh_token.trim()));
+            }
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            ehttp::fetch(request, move |result| {
+                let text = result
+                    .map_err(|e| format!("GitHub request failed: {e}"))
+                    .and_then(|resp| {
+                        if resp.ok {
+                            resp.text()
+                                .map(str::to_owned)
+                                .ok_or_else(|| "GitHub returned a non-UTF-8 diff".to_owned())
+                        } else {
+                            Err(github_error(&resp))
+                        }
+                    });
+                let _ = tx.send(FetchMsg::Diff {
+                    label,
+                    origin,
+                    result: text,
+                });
+                ctx.request_repaint();
+            });
+        }
+        // Request 2: the same compare as JSON, for the commits list.
+        self.pending += 1;
+        {
+            let mut request = ehttp::Request::get(url);
+            request
+                .headers
+                .insert("Accept", "application/vnd.github+json");
+            request.headers.insert("X-GitHub-Api-Version", "2022-11-28");
+            request.headers.insert("User-Agent", "diffosaur");
+            if !self.gh_token.trim().is_empty() {
+                request
+                    .headers
+                    .insert("Authorization", &format!("Bearer {}", self.gh_token.trim()));
+            }
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            ehttp::fetch(request, move |result| {
+                let commits = result
+                    .map_err(|e| format!("GitHub request failed: {e}"))
+                    .and_then(|resp| {
+                        if resp.ok {
+                            parse_github_commits(&resp.bytes)
+                        } else {
+                            Err(github_error(&resp))
+                        }
+                    });
+                let _ = tx.send(FetchMsg::Commits(commits));
+                ctx.request_repaint();
+            });
+        }
+        self.status = "Fetching from GitHub…".to_owned();
+    }
+
+    fn visible_indices(&self) -> Vec<usize> {
+        let needle = self.filter.trim().to_ascii_lowercase();
+        self.diff
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| {
+                (needle.is_empty() || f.display_path().to_ascii_lowercase().contains(&needle))
+                    && !(self.hide_viewed && self.viewed.get(*i).copied().unwrap_or(false))
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    fn step_file(&mut self, delta: isize) {
+        let visible = self.visible_indices();
+        if visible.is_empty() {
+            return;
+        }
+        let next = match self.selected {
+            None => {
+                if delta >= 0 {
+                    visible[0]
+                } else {
+                    *visible.last().unwrap()
+                }
+            }
+            Some(cur) => {
+                let pos = visible.iter().position(|i| *i == cur).unwrap_or(0) as isize;
+                let new_pos = (pos + delta).clamp(0, visible.len() as isize - 1);
+                visible[new_pos as usize]
+            }
+        };
+        self.selected = Some(next);
+        self.tab = MainTab::Diff;
+    }
+}
+
+impl DiffViewerApp {
+    fn run_gitlab_compare(&mut self, ctx: &egui::Context) {
+        self.error = None;
+        let instance = self.gl_instance.trim().trim_end_matches('/').to_owned();
+        let project = self.gl_project.trim().trim_matches('/').to_owned();
+        let base = self.gl_base.trim().to_owned();
+        let head = self.gl_head.trim().to_owned();
+        if instance.is_empty() || project.is_empty() || base.is_empty() || head.is_empty() {
+            self.error =
+                Some("Fill in GitLab instance, project (group/project), base and head.".into());
+            return;
+        }
+        let url = format!(
+            "{}/api/v4/projects/{}/repository/compare?from={}&to={}",
+            instance,
+            percent_encode(&project),
+            percent_encode(&base),
+            percent_encode(&head)
+        );
+        let label = format!("{project}: {base} … {head}");
+        let origin = DiffOrigin::GitLab {
+            instance,
+            project,
+            base,
+            head,
+        };
+        self.pending += 1;
+        let mut request = ehttp::Request::get(url);
+        request.headers.insert("Accept", "application/json");
+        request.headers.insert("User-Agent", "diffosaur");
+        if !self.gl_token.trim().is_empty() {
+            request
+                .headers
+                .insert("PRIVATE-TOKEN", self.gl_token.trim());
+        }
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        ehttp::fetch(request, move |result| {
+            let parsed = result
+                .map_err(|e| format!("GitLab request failed: {e}"))
+                .and_then(|resp| {
+                    if resp.ok {
+                        parse_gitlab_compare(&resp.bytes)
+                    } else {
+                        Err(provider_http_error("GitLab", &resp))
+                    }
+                });
+            let _ = tx.send(FetchMsg::DiffAndCommits {
+                label,
+                origin,
+                result: parsed,
+            });
+            ctx.request_repaint();
+        });
+        self.status = "Fetching from GitLab…".to_owned();
+    }
+
+    fn azure_base_url(&self) -> String {
+        format!(
+            "https://dev.azure.com/{}/{}/_apis/git/repositories/{}",
+            percent_encode(self.az_org.trim()),
+            percent_encode(self.az_project.trim()),
+            percent_encode(self.az_repo.trim())
+        )
+    }
+
+    fn azure_request(&self, url: String) -> ehttp::Request {
+        let mut request = ehttp::Request::get(url);
+        request.headers.insert("Accept", "application/json");
+        request.headers.insert("User-Agent", "diffosaur");
+        if !self.az_pat.trim().is_empty() {
+            // Azure DevOps PAT: HTTP Basic with empty username.
+            let auth = base64_encode(format!(":{}", self.az_pat.trim()).as_bytes());
+            request
+                .headers
+                .insert("Authorization", format!("Basic {auth}"));
+        }
+        request
+    }
+
+    fn run_azure_compare(&mut self, ctx: &egui::Context) {
+        self.error = None;
+        let base = self.az_base.trim().to_owned();
+        let head = self.az_head.trim().to_owned();
+        if self.az_org.trim().is_empty()
+            || self.az_project.trim().is_empty()
+            || self.az_repo.trim().is_empty()
+            || base.is_empty()
+            || head.is_empty()
+        {
+            self.error = Some(
+                "Fill in Azure DevOps organization, project, repository, base and head.".into(),
+            );
+            return;
+        }
+        let origin = DiffOrigin::Azure {
+            org: self.az_org.trim().to_owned(),
+            project: self.az_project.trim().to_owned(),
+            repo: self.az_repo.trim().to_owned(),
+            base: base.clone(),
+            head: head.clone(),
+        };
+        let label = format!(
+            "{}/{}: {base} … {head}",
+            self.az_project.trim(),
+            self.az_repo.trim()
+        );
+        // 1) Changed files between the two branches.
+        self.pending += 1;
+        {
+            let url = format!(
+                "{}/diffs/commits?baseVersion={}&baseVersionType=branch&targetVersion={}&targetVersionType=branch&api-version=7.1",
+                self.azure_base_url(),
+                percent_encode(&base),
+                percent_encode(&head)
+            );
+            let request = self.azure_request(url);
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            ehttp::fetch(request, move |result| {
+                let parsed = result
+                    .map_err(|e| format!("Azure DevOps request failed: {e}"))
+                    .and_then(|resp| {
+                        if resp.ok {
+                            parse_azure_changes(&resp.bytes)
+                        } else {
+                            Err(provider_http_error("Azure DevOps", &resp))
+                        }
+                    });
+                let _ = tx.send(FetchMsg::AzureChanges {
+                    label,
+                    origin,
+                    result: parsed,
+                });
+                ctx.request_repaint();
+            });
+        }
+        // 2) Commits between the two branches.
+        self.pending += 1;
+        {
+            let url = format!(
+                "{}/commits?searchCriteria.compareVersion.version={}&searchCriteria.compareVersion.versionType=branch&searchCriteria.itemVersion.version={}&searchCriteria.itemVersion.versionType=branch&api-version=7.1",
+                self.azure_base_url(),
+                percent_encode(&base),
+                percent_encode(&head)
+            );
+            let request = self.azure_request(url);
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            ehttp::fetch(request, move |result| {
+                let commits = result
+                    .map_err(|e| format!("Azure DevOps request failed: {e}"))
+                    .and_then(|resp| {
+                        if resp.ok {
+                            parse_azure_commits(&resp.bytes)
+                        } else {
+                            Err(provider_http_error("Azure DevOps", &resp))
+                        }
+                    });
+                let _ = tx.send(FetchMsg::Commits(commits));
+                ctx.request_repaint();
+            });
+        }
+        self.status = "Fetching from Azure DevOps…".to_owned();
+    }
+
+    /// After Azure tells us which files changed, fetch base/head contents
+    /// for each and assemble a unified diff locally (see `similar`).
+    fn start_azure_content_fetches(
+        &mut self,
+        ctx: &egui::Context,
+        label: String,
+        origin: DiffOrigin,
+        changes: Vec<AzureChange>,
+    ) {
+        let (base, head) = match &origin {
+            DiffOrigin::Azure { base, head, .. } => (base.clone(), head.clone()),
+            _ => return,
+        };
+        let mut remaining = 0usize;
+        for (index, change) in changes.iter().enumerate() {
+            let sides: &[(Side, &str)] = if change.change_type.contains("add") {
+                &[(Side::Head, &head)]
+            } else if change.change_type.contains("delete") {
+                &[(Side::Base, &base)]
+            } else {
+                &[(Side::Base, &base), (Side::Head, &head)]
+            };
+            for (side, branch) in sides {
+                remaining += 1;
+                self.pending += 1;
+                let url = format!(
+                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType=branch&includeContent=true&$format=octetStream&api-version=7.1",
+                    self.azure_base_url(),
+                    percent_encode(&change.path),
+                    percent_encode(branch)
+                );
+                let mut request = self.azure_request(url);
+                request.headers.insert("Accept", "application/octet-stream");
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                let side = *side;
+                ehttp::fetch(request, move |result| {
+                    let bytes = result
+                        .map_err(|e| format!("Azure DevOps content fetch failed: {e}"))
+                        .and_then(|resp| {
+                            if resp.ok {
+                                Ok(resp.bytes)
+                            } else {
+                                Err(provider_http_error("Azure DevOps", &resp))
+                            }
+                        });
+                    let _ = tx.send(FetchMsg::AzureFileContent {
+                        index,
+                        side,
+                        result: bytes,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+        }
+        self.azure_pending = Some(AzurePending {
+            label,
+            origin,
+            changes,
+            base_contents: HashMap::new(),
+            head_contents: HashMap::new(),
+            remaining,
+        });
+        if remaining == 0 {
+            self.finish_azure_compare();
+        }
+    }
+
+    fn finish_azure_compare(&mut self) {
+        let Some(pending) = self.azure_pending.take() else {
+            return;
+        };
+        let mut text = String::new();
+        let mut image_data: Vec<(usize, Option<DecodedImage>, Option<DecodedImage>)> = Vec::new();
+        for (index, change) in pending.changes.iter().enumerate() {
+            let path = change.path.trim_start_matches('/');
+            let base_bytes = pending
+                .base_contents
+                .get(&index)
+                .and_then(|r| r.as_ref().ok());
+            let head_bytes = pending
+                .head_contents
+                .get(&index)
+                .and_then(|r| r.as_ref().ok());
+            let is_image = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+                .iter()
+                .any(|ext| path.to_ascii_lowercase().ends_with(ext));
+            if is_image {
+                text.push_str(&format!(
+                    "diff --git a/{path} b/{path}\nBinary files a/{path} and b/{path} differ\n"
+                ));
+                image_data.push((
+                    index,
+                    base_bytes.and_then(|b| decode_image(b).ok()),
+                    head_bytes.and_then(|b| decode_image(b).ok()),
+                ));
+                continue;
+            }
+            let base_text = base_bytes
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .unwrap_or_default();
+            let head_text = head_bytes
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .unwrap_or_default();
+            text.push_str(&make_unified_diff(
+                path,
+                &base_text,
+                &head_text,
+                self.context_lines as usize,
+                change.change_type.contains("add"),
+                change.change_type.contains("delete"),
+            ));
+        }
+        self.set_diff(text, pending.label, pending.origin);
+        for (index, base, head) in image_data {
+            self.images.insert(
+                index,
+                FileImages {
+                    base,
+                    head,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    /// Load the whole head-side file (or base-side for deletions).
+    fn load_whole_file(&mut self, ctx: &egui::Context, file_idx: usize) {
+        let Some(file) = self.diff.files.get(file_idx).cloned() else {
+            return;
+        };
+        if self.whole_file_content.contains_key(&file_idx) {
+            return;
+        }
+        let deleted = file.status == FileStatus::Deleted;
+        let path = if deleted {
+            file.old_path.clone()
+        } else {
+            file.new_path.clone()
+        };
+        let Some(path) = path else {
+            self.whole_file_content
+                .insert(file_idx, Err("No path for this file.".into()));
+            return;
+        };
+        match self.origin.clone() {
+            DiffOrigin::Sample | DiffOrigin::Paste => {
+                // Only the hunks are known: reconstruct and label it.
+                let content = file.head_content_from_hunks();
+                self.whole_file_content.insert(
+                    file_idx,
+                    Ok(format!(
+                        "(reconstructed from diff hunks only — unchanged parts outside the hunks are not available in sample/paste mode)\n{content}"
+                    )),
+                );
+            }
+            DiffOrigin::Local { repo, base, head } => {
+                let git_ref = if deleted { base } else { head };
+                let result = local_git_show(&repo, &git_ref, &path).and_then(|bytes| {
+                    String::from_utf8(bytes).map_err(|_| "File is not valid UTF-8 text.".to_owned())
+                });
+                self.whole_file_content.insert(file_idx, result);
+            }
+            DiffOrigin::GitHub {
+                owner_repo,
+                base,
+                head,
+            } => {
+                let git_ref = if deleted { base } else { head };
+                let url = format!(
+                    "https://api.github.com/repos/{}/contents/{}?ref={}",
+                    owner_repo,
+                    encode_path(&path),
+                    percent_encode(&git_ref)
+                );
+                let mut request = ehttp::Request::get(url);
+                request
+                    .headers
+                    .insert("Accept", "application/vnd.github.raw+json");
+                request.headers.insert("User-Agent", "diffosaur");
+                if !self.gh_token.trim().is_empty() {
+                    request
+                        .headers
+                        .insert("Authorization", format!("Bearer {}", self.gh_token.trim()));
+                }
+                self.spawn_text_fetch(ctx, file_idx, request, "GitHub");
+            }
+            DiffOrigin::GitLab {
+                instance,
+                project,
+                base,
+                head,
+            } => {
+                let git_ref = if deleted { base } else { head };
+                let url = format!(
+                    "{}/api/v4/projects/{}/repository/files/{}/raw?ref={}",
+                    instance,
+                    percent_encode(&project),
+                    percent_encode(&path),
+                    percent_encode(&git_ref)
+                );
+                let mut request = ehttp::Request::get(url);
+                request.headers.insert("User-Agent", "diffosaur");
+                if !self.gl_token.trim().is_empty() {
+                    request
+                        .headers
+                        .insert("PRIVATE-TOKEN", self.gl_token.trim());
+                }
+                self.spawn_text_fetch(ctx, file_idx, request, "GitLab");
+            }
+            DiffOrigin::Azure { base, head, .. } => {
+                let branch = if deleted { base } else { head };
+                let url = format!(
+                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType=branch&includeContent=true&$format=octetStream&api-version=7.1",
+                    self.azure_base_url(),
+                    percent_encode(&format!("/{path}")),
+                    percent_encode(&branch)
+                );
+                let request = self.azure_request(url);
+                self.spawn_text_fetch(ctx, file_idx, request, "Azure DevOps");
+            }
+        }
+    }
+
+    fn spawn_text_fetch(
+        &mut self,
+        ctx: &egui::Context,
+        file_idx: usize,
+        request: ehttp::Request,
+        provider: &'static str,
+    ) {
+        self.pending += 1;
+        self.whole_file_content
+            .insert(file_idx, Err("Loading…".to_owned()));
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        ehttp::fetch(request, move |result| {
+            let text = result
+                .map_err(|e| format!("{provider} request failed: {e}"))
+                .and_then(|resp| {
+                    if resp.ok {
+                        String::from_utf8(resp.bytes)
+                            .map_err(|_| "File is not valid UTF-8 text.".to_owned())
+                    } else {
+                        Err(provider_http_error(provider, &resp))
+                    }
+                });
+            let _ = tx.send(FetchMsg::WholeFile {
+                file: file_idx,
+                result: text,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    /// All search matches as (file, hunk, line) indices.
+    fn search_matches(&self) -> Vec<(usize, usize, usize)> {
+        let needle = self.search_query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (fi, file) in self.diff.files.iter().enumerate() {
+            for (hi, hunk) in file.hunks.iter().enumerate() {
+                for (li, line) in hunk.lines.iter().enumerate() {
+                    if line.text.to_ascii_lowercase().contains(&needle) {
+                        out.push((fi, hi, li));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn jump_to_search_match(&mut self, delta: isize) {
+        let matches = self.search_matches();
+        if matches.is_empty() {
+            self.search_current = None;
+            return;
+        }
+        let cur = self.search_current.unwrap_or(0) as isize;
+        let next = (cur + delta).rem_euclid(matches.len() as isize) as usize;
+        self.search_current = Some(next);
+        self.selected = Some(matches[next].0);
+        self.tab = MainTab::Diff;
+        self.search_scroll_pending = true;
+    }
+}
+
+impl DiffViewerApp {
+    fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.palette();
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Diffosaur");
+            ui.separator();
+            // Prominent unified / side-by-side toggle.
+            ui.strong("View:");
+            if ui
+                .selectable_label(self.view_mode == ViewMode::Unified, "Unified")
+                .clicked()
+            {
+                self.view_mode = ViewMode::Unified;
+            }
+            if ui
+                .selectable_label(self.view_mode == ViewMode::Split, "Side-by-side")
+                .clicked()
+            {
+                self.view_mode = ViewMode::Split;
+            }
+            ui.separator();
+            if ui
+                .selectable_label(self.tab == MainTab::Diff, "Diff")
+                .clicked()
+            {
+                self.tab = MainTab::Diff;
+            }
+            if ui
+                .selectable_label(
+                    self.tab == MainTab::Commits,
+                    format!("Commits ({})", self.commits.len()),
+                )
+                .clicked()
+            {
+                self.tab = MainTab::Commits;
+            }
+            ui.separator();
+            if ui
+                .button("< Prev file")
+                .on_hover_text("Previous file (k / Up)")
+                .clicked()
+            {
+                self.step_file(-1);
+            }
+            if ui
+                .button("Next file >")
+                .on_hover_text("Next file (j / Down)")
+                .clicked()
+            {
+                self.step_file(1);
+            }
+            ui.separator();
+            let theme_label = if self.dark {
+                "Light theme"
+            } else {
+                "Dark theme"
+            };
+            if ui
+                .button(theme_label)
+                .on_hover_text("Toggle theme (t)")
+                .clicked()
+            {
+                self.dark = !self.dark;
+            }
+            if self.pending > 0 {
+                ui.spinner();
+                ui.label("Loading…");
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Provider:");
+            for (mode, label) in [
+                (SourceMode::Local, "Local"),
+                (SourceMode::GitHub, "GitHub"),
+                (SourceMode::GitLab, "GitLab"),
+                (SourceMode::Azure, "Azure DevOps"),
+                (SourceMode::Paste, "Paste diff"),
+            ] {
+                if ui.selectable_label(self.mode == mode, label).clicked() {
+                    self.mode = mode;
+                }
+            }
+            ui.separator();
+            ui.checkbox(&mut self.ignore_whitespace, "Ignore whitespace")
+                .on_hover_text(
+                    "Local: git diff -w. Other providers: whitespace-only line pairs are hidden.",
+                );
+            ui.label("Context:");
+            for n in [3u32, 10, 25] {
+                if ui
+                    .selectable_label(self.context_lines == n, n.to_string())
+                    .clicked()
+                {
+                    self.context_lines = n;
+                    if self.mode == SourceMode::Local {
+                        self.run_local_compare();
+                    } else {
+                        self.status =
+                            "Context lines apply to local git diff (and Azure diff generation); \
+                             GitHub/GitLab compare APIs return fixed context."
+                                .to_owned();
+                    }
+                }
+            }
+        });
+        // Source inputs
+        let ctx = ui.ctx().clone();
+        match self.mode {
+            SourceMode::Local => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Repo:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.repo_path)
+                            .desired_width(240.0)
+                            .hint_text("/path/to/repo"),
+                    );
+                    ui.label("Base:");
+                    ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(140.0));
+                    if ui
+                        .button("Swap")
+                        .on_hover_text("Swap base and head")
+                        .clicked()
+                    {
+                        self.swap_base_head(&ctx);
+                    }
+                    ui.label("Head:");
+                    ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(160.0));
+                    ui.checkbox(&mut self.fetch_first, "git fetch first");
+                    if ui.button("Compare").clicked() {
+                        self.run_local_compare();
+                    }
+                });
+                #[cfg(target_arch = "wasm32")]
+                ui.colored_label(
+                    palette.muted,
+                    "Note: local repositories are desktop-only; in the browser use GitHub/GitLab/Azure or paste a diff. \
+                     Remote branches are compared via remote-tracking refs (e.g. origin/feature) after a fetch.",
+                );
+                #[cfg(not(target_arch = "wasm32"))]
+                ui.colored_label(
+                    palette.muted,
+                    "Refs can be local branches or remote-tracking branches (e.g. main vs origin/feature).",
+                );
+            }
+            SourceMode::GitHub => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Owner/repo:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gh_owner_repo)
+                            .desired_width(200.0)
+                            .hint_text("owner/repo"),
+                    );
+                    ui.label("Base:");
+                    ui.add(egui::TextEdit::singleline(&mut self.gh_base).desired_width(130.0));
+                    if ui.button("Swap").clicked() {
+                        self.swap_base_head(&ctx);
+                    }
+                    ui.label("Head:");
+                    ui.add(egui::TextEdit::singleline(&mut self.gh_head).desired_width(130.0));
+                    if ui.button("Compare").clicked() {
+                        self.run_github_compare(&ctx);
+                    }
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Token (optional, private repos):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gh_token)
+                            .password(true)
+                            .desired_width(220.0)
+                            .hint_text("session only, never saved"),
+                    );
+                    ui.colored_label(palette.muted, "Kept in memory for this session only.");
+                });
+            }
+            SourceMode::GitLab => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Instance:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gl_instance)
+                            .desired_width(200.0)
+                            .hint_text("https://gitlab.com"),
+                    );
+                    ui.label("Project:");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gl_project)
+                            .desired_width(200.0)
+                            .hint_text("group/project"),
+                    );
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Base:");
+                    ui.add(egui::TextEdit::singleline(&mut self.gl_base).desired_width(130.0));
+                    if ui.button("Swap").clicked() {
+                        self.swap_base_head(&ctx);
+                    }
+                    ui.label("Head:");
+                    ui.add(egui::TextEdit::singleline(&mut self.gl_head).desired_width(130.0));
+                    if ui.button("Compare").clicked() {
+                        self.run_gitlab_compare(&ctx);
+                    }
+                    ui.label("Token (optional):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gl_token)
+                            .password(true)
+                            .desired_width(180.0)
+                            .hint_text("session only, never saved"),
+                    );
+                });
+            }
+            SourceMode::Azure => {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Organization:");
+                    ui.add(egui::TextEdit::singleline(&mut self.az_org).desired_width(140.0));
+                    ui.label("Project:");
+                    ui.add(egui::TextEdit::singleline(&mut self.az_project).desired_width(140.0));
+                    ui.label("Repository:");
+                    ui.add(egui::TextEdit::singleline(&mut self.az_repo).desired_width(140.0));
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Base:");
+                    ui.add(egui::TextEdit::singleline(&mut self.az_base).desired_width(130.0));
+                    if ui.button("Swap").clicked() {
+                        self.swap_base_head(&ctx);
+                    }
+                    ui.label("Head:");
+                    ui.add(egui::TextEdit::singleline(&mut self.az_head).desired_width(130.0));
+                    if ui.button("Compare").clicked() {
+                        self.run_azure_compare(&ctx);
+                    }
+                    ui.label("PAT (optional):");
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_pat)
+                            .password(true)
+                            .desired_width(180.0)
+                            .hint_text("session only, never saved"),
+                    );
+                });
+            }
+            SourceMode::Paste => {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Load pasted diff").clicked() {
+                        let text = self.paste_text.clone();
+                        if text.trim().is_empty() {
+                            self.error = Some("Paste a unified diff first.".into());
+                        } else {
+                            self.commits.clear();
+                            self.set_diff(text, "Pasted diff".into(), DiffOrigin::Paste);
+                        }
+                    }
+                    if ui.button("Swap base/head fields").clicked() {
+                        self.swap_base_head(&ctx);
+                    }
+                    ui.colored_label(
+                        palette.muted,
+                        "Tip: you can also drag & drop a .patch/.diff file anywhere in the window.",
+                    );
+                });
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.paste_text)
+                        .code_editor()
+                        .desired_rows(6)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Paste unified diff output here…"),
+                );
+            }
+        }
+        // Search row
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Search in diff:");
+            let search_id = egui::Id::unique("diff_search_box");
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.search_query)
+                    .id(search_id)
+                    .desired_width(220.0)
+                    .hint_text("text to find (Ctrl+F)"),
+            );
+            if response.changed() {
+                self.search_current = None;
+            }
+            if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.jump_to_search_match(1);
+            }
+            let matches = self.search_matches();
+            if !self.search_query.trim().is_empty() {
+                ui.label(format!(
+                    "{} match(es){}",
+                    matches.len(),
+                    self.search_current
+                        .map(|c| format!(", showing {}", c + 1))
+                        .unwrap_or_default()
+                ));
+                if ui.button("< Prev match").clicked() {
+                    self.jump_to_search_match(-1);
+                }
+                if ui.button("Next match >").clicked() {
+                    self.jump_to_search_match(1);
+                }
+            }
+            ui.separator();
+            if ui.button("Load sample").clicked() {
+                self.load_sample();
+            }
+            ui.colored_label(palette.muted, &self.title);
+        });
+        if let Some(error) = self.error.clone() {
+            egui::Frame::new()
+                .fill(palette.error_bg)
+                .inner_margin(6)
+                .corner_radius(4)
+                .show(ui, |ui| {
+                    ui.colored_label(palette.error_fg, error);
+                });
+        } else if !self.status.is_empty() {
+            ui.colored_label(palette.muted, &self.status);
+        }
+    }
+
+    fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.palette();
+        ui.heading("Files");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.filter)
+                .desired_width(f32::INFINITY)
+                .hint_text("Filter by path…"),
+        );
+        ui.checkbox(&mut self.hide_viewed, "Hide viewed files");
+        let total = self.diff.files.len();
+        let viewed_count = self.viewed.iter().filter(|v| **v).count();
+        if total > 0 {
+            ui.add(
+                egui::ProgressBar::new(viewed_count as f32 / total as f32)
+                    .text(format!("{viewed_count}/{total} files viewed")),
+            );
+        }
+        if ui
+            .selectable_label(self.selected.is_none(), "All files")
+            .clicked()
+        {
+            self.selected = None;
+        }
+        ui.separator();
+        // Snapshot row data so we can mutate review state while drawing.
+        let rows: Vec<(usize, String, usize, usize, FileStatus)> = self
+            .visible_indices()
+            .into_iter()
+            .map(|i| {
+                let f = &self.diff.files[i];
+                (
+                    i,
+                    f.display_path().to_owned(),
+                    f.additions(),
+                    f.deletions(),
+                    f.status,
+                )
+            })
+            .collect();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (idx, path, adds, dels, status) in rows {
+                    let viewed = self.viewed.get(idx).copied().unwrap_or(false);
+                    ui.horizontal(|ui| {
+                        if eye_button(ui, viewed, &palette)
+                            .on_hover_text(if viewed {
+                                "Viewed — click to mark unviewed"
+                            } else {
+                                "Mark as viewed"
+                            })
+                            .clicked()
+                        {
+                            if let Some(v) = self.viewed.get_mut(idx) {
+                                *v = !*v;
+                            }
+                            self.persist_viewed();
+                        }
+                        let letter = match status {
+                            FileStatus::Added => "A",
+                            FileStatus::Deleted => "D",
+                            FileStatus::Renamed => "R",
+                            FileStatus::Modified => "M",
+                        };
+                        ui.colored_label(palette.muted, letter);
+                        let mut text = RichText::new(&path);
+                        if viewed {
+                            text = text.color(palette.muted).strikethrough();
+                        }
+                        if ui
+                            .selectable_label(self.selected == Some(idx), text)
+                            .clicked()
+                        {
+                            self.selected = Some(idx);
+                            self.tab = MainTab::Diff;
+                        }
+                        ui.colored_label(palette.accent, format!("+{adds}"));
+                        ui.colored_label(palette.error_fg, format!("-{dels}"));
+                    });
+                }
+            });
+    }
+
+    fn commits_ui(&mut self, ui: &mut egui::Ui) {
+        let palette = self.palette();
+        ui.heading(format!("Commits ({})", self.commits.len()));
+        if self.commits.is_empty() {
+            ui.colored_label(
+                palette.muted,
+                "No commits between base and head (or commits are unavailable for this source).",
+            );
+            return;
+        }
+        let commits = self.commits.clone();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (i, commit) in commits.iter().enumerate() {
+                    let selected = self.selected_commit == Some(i);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .selectable_label(
+                                selected,
+                                RichText::new(&commit.short_hash)
+                                    .font(FontId::monospace(13.0))
+                                    .color(palette.link),
+                            )
+                            .clicked()
+                        {
+                            self.selected_commit = Some(i);
+                        }
+                        ui.strong(&commit.subject);
+                    });
+                    ui.colored_label(
+                        palette.muted,
+                        format!("{} · {}", commit.author, commit.date),
+                    );
+                    ui.separator();
+                }
+                if let Some(i) = self.selected_commit {
+                    if let Some(c) = commits.get(i) {
+                        ui.add_space(6.0);
+                        ui.strong("Selected commit");
+                        ui.label(format!("{} — {}", c.short_hash, c.subject));
+                        ui.colored_label(
+                            palette.muted,
+                            "Per-commit diff loading is on the roadmap; use Compare with the commit hashes as base/head to inspect it.",
+                        );
+                    }
+                }
+            });
+    }
+}
+
+impl DiffViewerApp {
+    fn central_ui(&mut self, ui: &mut egui::Ui) {
+        if self.tab == MainTab::Commits {
+            self.commits_ui(ui);
+            return;
+        }
+        let palette = self.palette();
+        let visible: Vec<usize> = match self.selected {
+            Some(idx) if idx < self.diff.files.len() => vec![idx],
+            _ => self.visible_indices(),
+        };
+        if visible.is_empty() {
+            ui.colored_label(
+                palette.muted,
+                "No files to show. Load a comparison, clear the filter, or unhide viewed files.",
+            );
+            return;
+        }
+        // Special bodies (images, Markdown preview, whole file) have
+        // variable height and are rendered normally; plain text diffs go
+        // through the virtualized row list so huge diffs stay fluid.
+        let special = visible.iter().any(|&i| {
+            let f = &self.diff.files[i];
+            f.is_image() || self.md_preview.contains(&i) || self.whole_file.contains(&i)
+        });
+        // Take the diff out so file references don't fight &mut self.
+        let diff = std::mem::take(&mut self.diff);
+        if special {
+            egui::ScrollArea::both()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    for &idx in &visible {
+                        self.file_header_ui(ui, idx, &diff.files[idx], &palette);
+                        self.file_body_ui(ui, idx, &diff.files[idx], &palette);
+                        ui.add_space(10.0);
+                    }
+                });
+        } else {
+            self.virtual_diff_ui(ui, &diff, &visible, &palette);
+        }
+        self.diff = diff;
+    }
+
+    fn flat_key(&self, visible: &[usize]) -> u64 {
+        use std::collections::hash_map::DefaultHasher;
+        use std::hash::{Hash, Hasher};
+        let mut h = DefaultHasher::new();
+        self.diff_version.hash(&mut h);
+        visible.hash(&mut h);
+        (self.view_mode as u8).hash(&mut h);
+        self.ignore_whitespace.hash(&mut h);
+        self.viewed.hash(&mut h);
+        self.selected.hash(&mut h);
+        h.finish()
+    }
+
+    fn rebuild_flat_rows(&mut self, diff: &ParsedDiff, visible: &[usize]) {
+        self.flat_rows.clear();
+        for &idx in visible {
+            let file = &diff.files[idx];
+            self.flat_rows.push(FlatRow::FileHeader(idx));
+            let viewed = self.viewed.get(idx).copied().unwrap_or(false);
+            if viewed && self.selected != Some(idx) {
+                self.flat_rows.push(FlatRow::Note(idx));
+                continue;
+            }
+            if file.binary || file.hunks.is_empty() {
+                self.flat_rows.push(FlatRow::Note(idx));
+                continue;
+            }
+            for (hi, hunk) in file.hunks.iter().enumerate() {
+                self.flat_rows.push(FlatRow::HunkHeader(idx, hi));
+                match self.view_mode {
+                    ViewMode::Unified => {
+                        let hidden = whitespace_hidden_lines(hunk, self.ignore_whitespace);
+                        for li in 0..hunk.lines.len() {
+                            if !hidden.contains(&li) {
+                                self.flat_rows.push(FlatRow::Unified(idx, hi, li));
+                            }
+                        }
+                    }
+                    ViewMode::Split => {
+                        let pairs = pair_hunk_lines(hunk);
+                        for pi in 0..pairs.len() {
+                            if self.ignore_whitespace {
+                                if let (Some(a), Some(b)) = pairs[pi] {
+                                    if normalize_ws(&a.text) == normalize_ws(&b.text)
+                                        && a.kind != b.kind
+                                    {
+                                        continue;
+                                    }
+                                }
+                            }
+                            self.flat_rows.push(FlatRow::Split(idx, hi, pi));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn virtual_diff_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        diff: &ParsedDiff,
+        visible: &[usize],
+        palette: &Palette,
+    ) {
+        let key = self.flat_key(visible);
+        if key != self.flat_key {
+            self.flat_key = key;
+            self.rebuild_flat_rows(diff, visible);
+        }
+        let rows = self.flat_rows.clone();
+        let total_height: f32 = rows.iter().map(FlatRow::height).sum();
+        // Content width from the longest line (monospace estimate).
+        let max_chars = diff
+            .files
+            .iter()
+            .flat_map(|f| f.hunks.iter())
+            .flat_map(|h| h.lines.iter())
+            .map(|l| l.text.chars().count())
+            .max()
+            .unwrap_or(80);
+        let content_width = (max_chars as f32 * 7.8 + 140.0).max(ui.available_width());
+
+        // Scroll to the current search match if requested.
+        let mut scroll_area = egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .id_salt("virtual_diff_scroll");
+        if self.search_scroll_pending {
+            if let Some(current) = self.search_current {
+                let matches = self.search_matches();
+                if let Some(&(fi, hi, li)) = matches.get(current) {
+                    let mut y = 0.0f32;
+                    for row in &rows {
+                        let hit = match row {
+                            FlatRow::Unified(f, h, l) => (*f, *h, *l) == (fi, hi, li),
+                            FlatRow::Split(f, h, _) => *f == fi && *h == hi,
+                            _ => false,
+                        };
+                        if hit {
+                            break;
+                        }
+                        y += row.height();
+                    }
+                    scroll_area = scroll_area.vertical_scroll_offset((y - 60.0).max(0.0));
+                }
+            }
+            self.search_scroll_pending = false;
+        }
+
+        scroll_area.show_viewport(ui, |ui, viewport| {
+            ui.set_min_size(Vec2::new(content_width, total_height));
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let origin = ui.max_rect().min;
+            // Prefix offsets; only rows intersecting the viewport are drawn.
+            let mut y = 0.0f32;
+            for (row_idx, row) in rows.iter().enumerate() {
+                let height = row.height();
+                let row_top = y;
+                y += height;
+                if row_top + height < viewport.min.y - 200.0 || row_top > viewport.max.y + 200.0 {
+                    continue;
+                }
+                let rect = Rect::from_min_size(
+                    Pos2::new(origin.x, origin.y + row_top),
+                    Vec2::new(content_width, height),
+                );
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |row_ui| {
+                    row_ui.skip_ahead_auto_ids(row_idx);
+                    row_ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
+                    self.flat_row_ui(row_ui, diff, *row, palette);
+                });
+            }
+        });
+    }
+
+    fn flat_row_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        diff: &ParsedDiff,
+        row: FlatRow,
+        palette: &Palette,
+    ) {
+        match row {
+            FlatRow::FileHeader(idx) => {
+                self.file_header_ui(ui, idx, &diff.files[idx], palette);
+            }
+            FlatRow::Note(idx) => {
+                let viewed = self.viewed.get(idx).copied().unwrap_or(false);
+                let file = &diff.files[idx];
+                let msg = if viewed && self.selected != Some(idx) {
+                    "Viewed — collapsed. Click the eye to mark unviewed, or select the file to expand."
+                        .to_owned()
+                } else if file.binary {
+                    "Binary file changed (no text diff).".to_owned()
+                } else {
+                    "No textual changes (mode/rename only).".to_owned()
+                };
+                ui.colored_label(palette.muted, msg);
+            }
+            FlatRow::HunkHeader(idx, hi) => {
+                let hunk = &diff.files[idx].hunks[hi];
+                egui::Frame::new()
+                    .fill(palette.hunk_bg)
+                    .inner_margin(Margin::symmetric(6, 1))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(hunk.header())
+                                .font(FontId::monospace(12.0))
+                                .color(palette.hunk_fg),
+                        );
+                    });
+            }
+            FlatRow::Unified(idx, hi, li) => {
+                let file = &diff.files[idx];
+                let hunk = &file.hunks[hi];
+                let line = &hunk.lines[li];
+                // Word-level ranges from the paired counterpart, if any.
+                let word_ranges = paired_word_ranges(hunk, li);
+                self.diff_line_row(
+                    ui,
+                    file.display_path(),
+                    line,
+                    &word_ranges,
+                    palette,
+                    ui.available_width(),
+                );
+            }
+            FlatRow::Split(idx, hi, pi) => {
+                let file = &diff.files[idx];
+                let hunk = &file.hunks[hi];
+                let pairs = pair_hunk_lines(hunk);
+                let Some(&(left, right)) = pairs.get(pi) else {
+                    return;
+                };
+                let (left_ranges, right_ranges) = match (left, right) {
+                    (Some(a), Some(b)) if a.kind != b.kind => word_diff_ranges(&a.text, &b.text),
+                    _ => (Vec::new(), Vec::new()),
+                };
+                let half = ui.available_width() / 2.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    match left {
+                        Some(line) => self.split_cell(
+                            ui,
+                            file.display_path(),
+                            line,
+                            true,
+                            &left_ranges,
+                            palette,
+                            half,
+                        ),
+                        None => empty_cell(ui, palette, half),
+                    }
+                    match right {
+                        Some(line) => self.split_cell(
+                            ui,
+                            file.display_path(),
+                            line,
+                            false,
+                            &right_ranges,
+                            palette,
+                            half,
+                        ),
+                        None => empty_cell(ui, palette, half),
+                    }
+                });
+            }
+        }
+    }
+
+    fn file_header_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        idx: usize,
+        file: &FileDiff,
+        palette: &Palette,
+    ) {
+        let ctx = ui.ctx().clone();
+        egui::Frame::new()
+            .fill(palette.panel_bg)
+            .stroke(Stroke::new(1.0, palette.border))
+            .inner_margin(Margin::symmetric(6, 3))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let viewed = self.viewed.get(idx).copied().unwrap_or(false);
+                    if eye_button(ui, viewed, palette)
+                        .on_hover_text("Toggle viewed")
+                        .clicked()
+                    {
+                        if let Some(v) = self.viewed.get_mut(idx) {
+                            *v = !*v;
+                        }
+                        self.persist_viewed();
+                    }
+                    ui.strong(file.display_path());
+                    if file.status == FileStatus::Renamed {
+                        if let Some(old) = &file.old_path {
+                            ui.colored_label(palette.muted, format!("(renamed from {old})"));
+                        }
+                    }
+                    ui.colored_label(palette.accent, format!("+{}", file.additions()));
+                    ui.colored_label(palette.error_fg, format!("-{}", file.deletions()));
+                    if file.is_markdown() {
+                        let preview = self.md_preview.contains(&idx);
+                        if ui
+                            .selectable_label(preview, if preview { "Diff" } else { "Preview" })
+                            .on_hover_text("Toggle rendered Markdown preview")
+                            .clicked()
+                        {
+                            if preview {
+                                self.md_preview.remove(&idx);
+                            } else {
+                                self.md_preview.insert(idx);
+                            }
+                        }
+                    }
+                    if !file.is_image() {
+                        let whole = self.whole_file.contains(&idx);
+                        if ui
+                            .selectable_label(whole, "Whole file")
+                            .on_hover_text("View the whole head-side file")
+                            .clicked()
+                        {
+                            if whole {
+                                self.whole_file.remove(&idx);
+                            } else {
+                                self.whole_file.insert(idx);
+                                self.load_whole_file(&ctx, idx);
+                            }
+                        }
+                    }
+                    if ui
+                        .button("Open in VS Code")
+                        .on_hover_text(
+                            "Desktop: code -g path:line. Web: github.dev link when applicable.",
+                        )
+                        .clicked()
+                    {
+                        self.open_in_vscode(&ctx, file);
+                    }
+                    if viewed {
+                        ui.colored_label(palette.accent, "Viewed");
+                    }
+                });
+            });
+    }
+
+    fn open_in_vscode(&mut self, ctx: &egui::Context, file: &FileDiff) {
+        let line_no = file
+            .hunks
+            .iter()
+            .flat_map(|h| h.lines.iter())
+            .find_map(|l| l.new_no)
+            .unwrap_or(1);
+        let path = file.display_path().to_owned();
+        match self.origin.clone() {
+            DiffOrigin::Local { repo, .. } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    let full = std::path::Path::new(&repo).join(&path);
+                    match std::process::Command::new("code")
+                        .arg("-g")
+                        .arg(format!("{}:{}", full.display(), line_no))
+                        .spawn()
+                    {
+                        Ok(_) => {
+                            self.status =
+                                format!("Opening {}:{line_no} in VS Code…", full.display())
+                        }
+                        Err(e) => {
+                            self.error =
+                                Some(format!("Could not launch VS Code (`code` on PATH?): {e}"))
+                        }
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (repo, line_no);
+                    self.status = "VS Code launch needs the desktop build (local mode).".to_owned();
+                }
+            }
+            DiffOrigin::GitHub {
+                owner_repo, head, ..
+            } => {
+                let url = format!(
+                    "https://github.dev/{owner_repo}/blob/{}/{}#L{line_no}",
+                    percent_encode(&head),
+                    encode_path(&path)
+                );
+                ctx.open_url(egui::OpenUrl { url, new_tab: true });
+            }
+            _ => {
+                self.status =
+                    "Open in VS Code is available in local mode (desktop) and GitHub mode (github.dev link)."
+                        .to_owned();
+            }
+        }
+    }
+
+    /// Non-virtualized body: images, Markdown preview, whole file, or
+    /// plain hunks (used when a special view is active).
+    fn file_body_ui(&mut self, ui: &mut egui::Ui, idx: usize, file: &FileDiff, palette: &Palette) {
+        let viewed = self.viewed.get(idx).copied().unwrap_or(false);
+        if viewed && self.selected != Some(idx) {
+            ui.colored_label(
+                palette.muted,
+                "Viewed — collapsed. Click the eye to mark unviewed, or select the file to expand.",
+            );
+            return;
+        }
+        if file.is_image() {
+            self.image_ui(ui, idx, file, palette);
+            return;
+        }
+        if self.whole_file.contains(&idx) {
+            match self.whole_file_content.get(&idx).cloned() {
+                Some(Ok(content)) => {
+                    let lang = Language::from_path(file.display_path());
+                    for (i, line) in content.lines().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(
+                                RichText::new(format!("{:>5}", i + 1))
+                                    .font(FontId::monospace(12.0))
+                                    .color(palette.gutter_fg),
+                            );
+                            self.code_label(ui, line, lang, palette, &[]);
+                        });
+                    }
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(palette.muted, e);
+                }
+                None => {
+                    ui.spinner();
+                }
+            }
+            return;
+        }
+        if file.is_markdown() && self.md_preview.contains(&idx) {
+            ui.colored_label(
+                palette.muted,
+                "Rendered preview of the head version, reconstructed from the diff hunks \
+                 (context + added lines; unchanged parts outside hunks are not shown).",
+            );
+            if file.status == FileStatus::Deleted {
+                ui.colored_label(palette.muted, "File deleted — no head content.");
+                return;
+            }
+            let content = file.head_content_from_hunks();
+            egui::Frame::new()
+                .fill(palette.bg)
+                .stroke(Stroke::new(1.0, palette.border))
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    render_markdown(ui, &content, palette);
+                });
+            return;
+        }
+        if file.binary {
+            ui.colored_label(palette.muted, "Binary file changed (no text diff).");
+            return;
+        }
+        if file.hunks.is_empty() {
+            ui.colored_label(palette.muted, "No textual changes (mode/rename only).");
+            return;
+        }
+        // Plain hunks, same row rendering as the virtualized list.
+        for (hi, hunk) in file.hunks.iter().enumerate() {
+            self.flat_row_ui(
+                ui,
+                &ParsedDiff {
+                    files: vec![file.clone()],
+                },
+                FlatRow::HunkHeader(0, hi),
+                palette,
+            );
+            match self.view_mode {
+                ViewMode::Unified => {
+                    let hidden = whitespace_hidden_lines(hunk, self.ignore_whitespace);
+                    for li in 0..hunk.lines.len() {
+                        if hidden.contains(&li) {
+                            continue;
+                        }
+                        let line = &hunk.lines[li];
+                        let ranges = paired_word_ranges(hunk, li);
+                        self.diff_line_row(
+                            ui,
+                            file.display_path(),
+                            line,
+                            &ranges,
+                            palette,
+                            ui.available_width(),
+                        );
+                    }
+                }
+                ViewMode::Split => {
+                    let pairs = pair_hunk_lines(hunk);
+                    for (left, right) in pairs {
+                        if self.ignore_whitespace {
+                            if let (Some(a), Some(b)) = (left, right) {
+                                if a.kind != b.kind
+                                    && normalize_ws(&a.text) == normalize_ws(&b.text)
+                                {
+                                    continue;
+                                }
+                            }
+                        }
+                        let (lr, rr) = match (left, right) {
+                            (Some(a), Some(b)) if a.kind != b.kind => {
+                                word_diff_ranges(&a.text, &b.text)
+                            }
+                            _ => (Vec::new(), Vec::new()),
+                        };
+                        let half = ui.available_width() / 2.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 0.0;
+                            match left {
+                                Some(line) => self.split_cell(
+                                    ui,
+                                    file.display_path(),
+                                    line,
+                                    true,
+                                    &lr,
+                                    palette,
+                                    half,
+                                ),
+                                None => empty_cell(ui, palette, half),
+                            }
+                            match right {
+                                Some(line) => self.split_cell(
+                                    ui,
+                                    file.display_path(),
+                                    line,
+                                    false,
+                                    &rr,
+                                    palette,
+                                    half,
+                                ),
+                                None => empty_cell(ui, palette, half),
+                            }
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn image_ui(&mut self, ui: &mut egui::Ui, idx: usize, file: &FileDiff, palette: &Palette) {
+        // Ensure textures exist.
+        {
+            let entry = self.images.entry(idx).or_default();
+            if entry.base_tex.is_none() {
+                if let Some(img) = &entry.base {
+                    entry.base_tex = Some(ui.ctx().load_texture(
+                        format!("img-{idx}-base"),
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [img.width as usize, img.height as usize],
+                            &img.rgba,
+                        ),
+                        TextureOptions::LINEAR,
+                    ));
+                }
+            }
+            if entry.head_tex.is_none() {
+                if let Some(img) = &entry.head {
+                    entry.head_tex = Some(ui.ctx().load_texture(
+                        format!("img-{idx}-head"),
+                        egui::ColorImage::from_rgba_unmultiplied(
+                            [img.width as usize, img.height as usize],
+                            &img.rgba,
+                        ),
+                        TextureOptions::LINEAR,
+                    ));
+                }
+            }
+        }
+        let (base_tex, head_tex, base_size, head_size, error, loading) = {
+            let entry = self.images.get(&idx).unwrap();
+            (
+                entry.base_tex.clone(),
+                entry.head_tex.clone(),
+                entry
+                    .base
+                    .as_ref()
+                    .map(|i| Vec2::new(i.width as f32, i.height as f32)),
+                entry
+                    .head
+                    .as_ref()
+                    .map(|i| Vec2::new(i.width as f32, i.height as f32)),
+                entry.error.clone(),
+                entry.loading,
+            )
+        };
+        ui.horizontal_wrapped(|ui| {
+            for (mode, label) in [
+                (ImageViewMode::SideBySide, "Side-by-side"),
+                (ImageViewMode::Slider, "Before/after slider"),
+                (ImageViewMode::Toggle, "Toggle before/after"),
+            ] {
+                if ui
+                    .selectable_label(self.image_mode == mode, label)
+                    .clicked()
+                {
+                    self.image_mode = mode;
+                }
+            }
+            if file.status == FileStatus::Added {
+                ui.colored_label(palette.accent, "Added image");
+            }
+            if file.status == FileStatus::Deleted {
+                ui.colored_label(palette.error_fg, "Deleted image");
+            }
+        });
+        if loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Loading image bytes…");
+            });
+        }
+        if let Some(error) = error {
+            ui.colored_label(palette.error_fg, error);
+        }
+        if base_tex.is_none() && head_tex.is_none() {
+            if !loading {
+                ui.colored_label(
+                    palette.muted,
+                    "Binary image changed. Image bytes are not available from this source \
+                     (e.g. a pasted diff carries no image data); compare via Local, GitHub, \
+                     GitLab or Azure to see before/after.",
+                );
+            }
+            return;
+        }
+        let max_w = (ui.available_width() / 2.0 - 12.0).max(120.0);
+        match self.image_mode {
+            ImageViewMode::SideBySide => {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.strong("Before (base)");
+                        match (&base_tex, base_size) {
+                            (Some(tex), Some(size)) => {
+                                draw_texture(ui, tex, fit_size(size, max_w, 520.0));
+                                ui.colored_label(
+                                    palette.muted,
+                                    format!("{}×{}", size.x as u32, size.y as u32),
+                                );
+                            }
+                            _ => {
+                                ui.colored_label(palette.muted, "(no base image)");
+                            }
+                        }
+                    });
+                    ui.vertical(|ui| {
+                        ui.strong("After (head)");
+                        match (&head_tex, head_size) {
+                            (Some(tex), Some(size)) => {
+                                draw_texture(ui, tex, fit_size(size, max_w, 520.0));
+                                ui.colored_label(
+                                    palette.muted,
+                                    format!("{}×{}", size.x as u32, size.y as u32),
+                                );
+                            }
+                            _ => {
+                                ui.colored_label(palette.muted, "(no head image)");
+                            }
+                        }
+                    });
+                });
+            }
+            ImageViewMode::Slider => {
+                if let (Some(base), Some(head), Some(size)) = (&base_tex, &head_tex, head_size) {
+                    ui.add(
+                        egui::Slider::new(&mut self.image_slider, 0.0..=1.0)
+                            .text("Before <-> After"),
+                    );
+                    let display = fit_size(size, ui.available_width().min(900.0), 560.0);
+                    let (rect, _) = ui.allocate_exact_size(display, Sense::hover());
+                    let painter = ui.painter_at(rect);
+                    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                    painter.image(head.id(), rect, uv, Color32::WHITE);
+                    let split_x = rect.min.x + rect.width() * self.image_slider;
+                    let clip = Rect::from_min_max(rect.min, Pos2::new(split_x, rect.max.y));
+                    painter
+                        .with_clip_rect(clip)
+                        .image(base.id(), rect, uv, Color32::WHITE);
+                    painter.line_segment(
+                        [
+                            Pos2::new(split_x, rect.min.y),
+                            Pos2::new(split_x, rect.max.y),
+                        ],
+                        Stroke::new(2.0, palette.accent),
+                    );
+                    ui.colored_label(palette.muted, "Left of the line: before. Right: after.");
+                } else {
+                    ui.colored_label(
+                        palette.muted,
+                        "Slider needs both before and after images; showing side-by-side instead.",
+                    );
+                    self.image_mode = ImageViewMode::SideBySide;
+                }
+            }
+            ImageViewMode::Toggle => {
+                if ui
+                    .button(if self.image_show_before {
+                        "Show after"
+                    } else {
+                        "Show before"
+                    })
+                    .clicked()
+                {
+                    self.image_show_before = !self.image_show_before;
+                }
+                let (tex, size, label) = if self.image_show_before {
+                    (&base_tex, base_size, "Before (base)")
+                } else {
+                    (&head_tex, head_size, "After (head)")
+                };
+                ui.strong(label);
+                match (tex, size) {
+                    (Some(tex), Some(size)) => {
+                        draw_texture(
+                            ui,
+                            tex,
+                            fit_size(size, ui.available_width().min(900.0), 560.0),
+                        );
+                    }
+                    _ => {
+                        ui.colored_label(palette.muted, "(image not available on this side)");
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl DiffViewerApp {
+    /// A selectable, syntax-highlighted code label. `word_ranges` get a
+    /// stronger background; search matches and occurrences of the current
+    /// text selection are highlighted on top.
+    fn code_label(
+        &self,
+        ui: &mut egui::Ui,
+        text: &str,
+        lang: Language,
+        palette: &Palette,
+        word_ranges: &[std::ops::Range<usize>],
+    ) {
+        let colors = SyntaxColors::for_dark(palette.dark);
+        let word_bg = if palette.dark {
+            Color32::from_rgb(110, 60, 60)
+        } else {
+            Color32::from_rgb(255, 190, 185)
+        };
+        let word_bg_added = if palette.dark {
+            Color32::from_rgb(40, 95, 55)
+        } else {
+            Color32::from_rgb(170, 240, 190)
+        };
+        let _ = word_bg_added;
+        let search_bg = if palette.dark {
+            Color32::from_rgb(140, 110, 20)
+        } else {
+            Color32::from_rgb(255, 235, 150)
+        };
+        let occurrence_bg = if palette.dark {
+            Color32::from_rgba_unmultiplied(80, 120, 200, 90)
+        } else {
+            Color32::from_rgba_unmultiplied(120, 170, 255, 90)
+        };
+
+        // Highlight ranges in priority order (first match wins).
+        let mut highlights: Vec<(std::ops::Range<usize>, Color32)> = Vec::new();
+        for range in find_ranges(text, self.search_query.trim()) {
+            highlights.push((range, search_bg));
+        }
+        let selected = self.selected_text.trim();
+        if selected.len() >= 2 && !selected.contains('\n') {
+            for range in find_ranges(text, selected) {
+                highlights.push((range, occurrence_bg));
+            }
+        }
+        for range in word_ranges {
+            highlights.push((range.clone(), word_bg));
+        }
+
+        let tokens = tokenize(text, lang);
+        // Segment boundaries from tokens + highlights.
+        let mut points: Vec<usize> = vec![0, text.len()];
+        for t in &tokens {
+            points.push(t.range.start);
+            points.push(t.range.end);
+        }
+        for (r, _) in &highlights {
+            points.push(r.start.min(text.len()));
+            points.push(r.end.min(text.len()));
+        }
+        points.sort_unstable();
+        points.dedup();
+
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = f32::INFINITY;
+        if text.is_empty() {
+            job.append(
+                " ",
+                0.0,
+                egui::TextFormat {
+                    font_id: FontId::monospace(13.0),
+                    color: palette.text,
+                    ..Default::default()
+                },
+            );
+        }
+        for window in points.windows(2) {
+            let (start, end) = (window[0], window[1]);
+            if start >= end || end > text.len() {
+                continue;
+            }
+            if !text.is_char_boundary(start) || !text.is_char_boundary(end) {
+                continue;
+            }
+            let kind = tokens
+                .iter()
+                .find(|t| t.range.start <= start && start < t.range.end)
+                .map(|t| t.kind)
+                .unwrap_or(crate::syntax::TokenKind::Plain);
+            let background = highlights
+                .iter()
+                .find(|(r, _)| r.start <= start && start < r.end)
+                .map(|(_, c)| *c)
+                .unwrap_or(Color32::TRANSPARENT);
+            job.append(
+                &text[start..end],
+                0.0,
+                egui::TextFormat {
+                    font_id: FontId::monospace(13.0),
+                    color: colors.color(kind, palette.text),
+                    background,
+                    ..Default::default()
+                },
+            );
+        }
+        let response = ui.add(
+            egui::Label::new(job)
+                .selectable(true)
+                .wrap_mode(TextWrapMode::Extend),
+        );
+        let line_text = text.to_owned();
+        response.context_menu(|ui| {
+            if ui.button("Copy line").clicked() {
+                ui.ctx().copy_text(line_text.clone());
+                ui.close();
+            }
+            if ui.button("Copy selection (Ctrl+C)").clicked() {
+                // egui handles Ctrl+C for the active selection; this entry
+                // copies the whole line as a fallback.
+                ui.ctx().copy_text(line_text.clone());
+                ui.close();
+            }
+        });
+    }
+
+    fn diff_line_row(
+        &self,
+        ui: &mut egui::Ui,
+        path: &str,
+        line: &DiffLine,
+        word_ranges: &[std::ops::Range<usize>],
+        palette: &Palette,
+        width: f32,
+    ) {
+        let (bg, gutter_bg, sign) = match line.kind {
+            LineKind::Added => (palette.added_bg, palette.added_gutter, "+"),
+            LineKind::Removed => (palette.removed_bg, palette.removed_gutter, "-"),
+            LineKind::Context => (palette.bg, palette.panel_bg, " "),
+        };
+        let lang = Language::from_path(path);
+        ui.allocate_ui_with_layout(
+            Vec2::new(width, 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                egui::Frame::new()
+                    .fill(gutter_bg)
+                    .inner_margin(Margin::symmetric(4, 0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{:>5} {:>5} {}",
+                                line.old_no.map(|n| n.to_string()).unwrap_or_default(),
+                                line.new_no.map(|n| n.to_string()).unwrap_or_default(),
+                                sign
+                            ))
+                            .font(FontId::monospace(12.0))
+                            .color(palette.gutter_fg),
+                        );
+                    });
+                egui::Frame::new()
+                    .fill(bg)
+                    .inner_margin(Margin::symmetric(6, 0))
+                    .show(ui, |ui| {
+                        self.code_label(ui, &line.text, lang, palette, word_ranges);
+                    });
+            },
+        );
+    }
+
+    fn split_cell(
+        &self,
+        ui: &mut egui::Ui,
+        path: &str,
+        line: &DiffLine,
+        _is_base: bool,
+        word_ranges: &[std::ops::Range<usize>],
+        palette: &Palette,
+        width: f32,
+    ) {
+        let (bg, gutter_bg, sign) = match line.kind {
+            LineKind::Added => (palette.added_bg, palette.added_gutter, "+"),
+            LineKind::Removed => (palette.removed_bg, palette.removed_gutter, "-"),
+            LineKind::Context => (palette.bg, palette.panel_bg, " "),
+        };
+        let number = line.old_no.or(line.new_no);
+        let lang = Language::from_path(path);
+        ui.allocate_ui_with_layout(
+            Vec2::new(width, 18.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                egui::Frame::new()
+                    .fill(gutter_bg)
+                    .inner_margin(Margin::symmetric(4, 0))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "{:>5} {}",
+                                number.map(|n| n.to_string()).unwrap_or_default(),
+                                sign
+                            ))
+                            .font(FontId::monospace(12.0))
+                            .color(palette.gutter_fg),
+                        );
+                    });
+                egui::Frame::new()
+                    .fill(bg)
+                    .inner_margin(Margin::symmetric(6, 0))
+                    .show(ui, |ui| {
+                        self.code_label(ui, &line.text, lang, palette, word_ranges);
+                    });
+            },
+        );
+    }
+
+    fn handle_dropped_bytes(&mut self, name: &str, bytes: Vec<u8>) {
+        let lower = name.to_ascii_lowercase();
+        if [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+            .iter()
+            .any(|ext| lower.ends_with(ext))
+        {
+            match decode_image(&bytes) {
+                Ok(img) => {
+                    // Show it as a one-file "added image" diff.
+                    let text = format!(
+                        "diff --git a/{name} b/{name}\nnew file mode 100644\nBinary files /dev/null and b/{name} differ\n"
+                    );
+                    self.commits.clear();
+                    self.set_diff(text, format!("Dropped image: {name}"), DiffOrigin::Paste);
+                    if let Some(file) = self.diff.files.first_mut() {
+                        file.status = FileStatus::Added;
+                        file.old_path = None;
+                    }
+                    self.images.insert(
+                        0,
+                        FileImages {
+                            head: Some(img),
+                            ..Default::default()
+                        },
+                    );
+                    self.selected = Some(0);
+                }
+                Err(e) => self.error = Some(e),
+            }
+            return;
+        }
+        match String::from_utf8(bytes) {
+            Ok(text) => {
+                let parsed = parse_unified_diff(&text);
+                if parsed.files.is_empty() {
+                    self.error = Some(format!(
+                        "Dropped file {name} does not look like a unified diff."
+                    ));
+                } else {
+                    self.commits.clear();
+                    self.set_diff(text, format!("Dropped: {name}"), DiffOrigin::Paste);
+                }
+            }
+            Err(_) => {
+                self.error = Some(format!(
+                    "Dropped file {name} is not UTF-8 text or a supported image."
+                ));
+            }
+        }
+    }
+
+    fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        for file in dropped {
+            let path = file.path().to_path_buf();
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                if path.is_dir() {
+                    self.repo_path = path.display().to_string();
+                    self.mode = SourceMode::Local;
+                    self.status = format!(
+                        "Local repo set to {}. Pick base/head and Compare.",
+                        path.display()
+                    );
+                    continue;
+                }
+                match file.bytes() {
+                    Ok(bytes) => self.handle_dropped_bytes(&name, bytes),
+                    Err(e) => self.error = Some(format!("Could not read {name}: {e}")),
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let result = file.bytes_async().await;
+                    let _ = tx.send(FetchMsg::DroppedFile { name, result });
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    fn persist_viewed(&self) {
+        let viewed_paths: Vec<String> = self
+            .diff
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| self.viewed.get(*i).copied().unwrap_or(false))
+            .map(|(_, f)| f.display_path().to_owned())
+            .collect();
+        save_viewed_state(&self.title, &viewed_paths);
+    }
+
+    fn restore_viewed(&mut self) {
+        let viewed_paths = load_viewed_state(&self.title);
+        if viewed_paths.is_empty() {
+            return;
+        }
+        for (i, file) in self.diff.files.iter().enumerate() {
+            if viewed_paths.iter().any(|p| p == file.display_path()) {
+                if let Some(v) = self.viewed.get_mut(i) {
+                    *v = true;
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for DiffViewerApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.last_ctx = Some(ctx.clone());
+        ctx.set_visuals(self.palette().visuals());
+        self.poll_messages(&ctx);
+        self.handle_dropped_files(&ctx);
+        self.handle_launch_config(&ctx);
+
+        // Keyboard shortcuts (when not typing in a text field).
+        let typing = ctx.memory(|m| m.focused().is_some());
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F)) {
+            ctx.memory_mut(|m| m.request_focus(egui::Id::unique("diff_search_box")));
+        }
+        if !typing {
+            if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::J)) {
+                self.step_file(1);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::K)) {
+                self.step_file(-1);
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::U)) {
+                self.view_mode = ViewMode::Unified;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::S)) {
+                self.view_mode = ViewMode::Split;
+            }
+            if ctx.input(|i| i.key_pressed(egui::Key::T)) {
+                self.dark = !self.dark;
+            }
+        }
+
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            self.toolbar_ui(ui);
+        });
+        egui::Panel::left("files")
+            .default_size(300.0)
+            .size_range(180.0..=520.0)
+            .show(ui, |ui| {
+                self.sidebar_ui(ui);
+            });
+        egui::CentralPanel::default().show(ui, |ui| {
+            self.central_ui(ui);
+        });
+
+        // Drag & drop overlay hint.
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering {
+            let rect = ui.ctx().content_rect();
+            let painter = ui.painter();
+            painter.rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(20, 60, 120, 160));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "Drop a .patch/.diff file, an image, or a repo folder",
+                FontId::proportional(24.0),
+                Color32::WHITE,
+            );
+        }
+    }
+
+    fn output_hook(&mut self, _ctx: &egui::Context, output: &mut egui::FullOutput) {
+        // Capture the settled text selection for occurrence highlighting.
+        for command in &output.platform_output.commands {
+            if let egui::OutputCommand::TextSelectionSettled(text) = command {
+                self.selected_text = text.clone();
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), Sense::click());
+    let color = if viewed {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    // Eye outline: two arcs approximated with line segments + pupil.
+    let w = 9.0;
+    let h = 5.0;
+    let mut top = Vec::new();
+    let mut bottom = Vec::new();
+    for i in 0..=12 {
+        let t = i as f32 / 12.0;
+        let x = center.x - w + 2.0 * w * t;
+        let bulge = (std::f32::consts::PI * t).sin() * h;
+        top.push(Pos2::new(x, center.y - bulge));
+        bottom.push(Pos2::new(x, center.y + bulge));
+    }
+    for pair in top.windows(2).chain(bottom.windows(2)) {
+        painter.line_segment([pair[0], pair[1]], Stroke::new(1.4, color));
+    }
+    if viewed {
+        painter.circle_filled(center, 3.0, color);
+    } else {
+        painter.circle_stroke(center, 3.0, Stroke::new(1.4, color));
+    }
+    response
+}
+
+fn empty_cell(ui: &mut egui::Ui, palette: &Palette, width: f32) {
+    ui.allocate_ui_with_layout(
+        Vec2::new(width, 18.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            egui::Frame::new()
+                .fill(palette.panel_bg)
+                .inner_margin(Margin::symmetric(6, 0))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(" ").font(FontId::monospace(13.0)));
+                });
+        },
+    );
+}
+
+fn fit_size(size: Vec2, max_w: f32, max_h: f32) -> Vec2 {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return Vec2::new(max_w, max_h);
+    }
+    let scale = (max_w / size.x).min(max_h / size.y).min(1.0);
+    size * scale
+}
+
+fn draw_texture(ui: &mut egui::Ui, tex: &TextureHandle, size: Vec2) {
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter_at(rect).image(
+        tex.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+fn normalize_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Line indices to hide when ignoring whitespace (unified view): removed/
+/// added pairs that differ only in whitespace.
+fn whitespace_hidden_lines(
+    hunk: &crate::diff::Hunk,
+    ignore: bool,
+) -> std::collections::HashSet<usize> {
+    let mut hidden = std::collections::HashSet::new();
+    if !ignore {
+        return hidden;
+    }
+    // Pair by position within removed/added runs, like the split view.
+    let mut i = 0;
+    while i < hunk.lines.len() {
+        if hunk.lines[i].kind == LineKind::Context {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Removed {
+            i += 1;
+        }
+        let removed: Vec<usize> = (start..i).collect();
+        let add_start = i;
+        while i < hunk.lines.len() && hunk.lines[i].kind == LineKind::Added {
+            i += 1;
+        }
+        let added: Vec<usize> = (add_start..i).collect();
+        for (r, a) in removed.iter().zip(added.iter()) {
+            if normalize_ws(&hunk.lines[*r].text) == normalize_ws(&hunk.lines[*a].text) {
+                hidden.insert(*r);
+                hidden.insert(*a);
+            }
+        }
+    }
+    hidden
+}
+
+/// Word-diff ranges for the line at `li`, paired with its counterpart in
+/// the opposite removed/added run.
+fn paired_word_ranges(hunk: &crate::diff::Hunk, li: usize) -> Vec<std::ops::Range<usize>> {
+    let line = &hunk.lines[li];
+    if line.kind == LineKind::Context {
+        return Vec::new();
+    }
+    // Find the runs around li.
+    let mut start = li;
+    while start > 0 && hunk.lines[start - 1].kind != LineKind::Context {
+        start -= 1;
+    }
+    let mut end = li;
+    while end + 1 < hunk.lines.len() && hunk.lines[end + 1].kind != LineKind::Context {
+        end += 1;
+    }
+    let removed: Vec<usize> = (start..=end)
+        .filter(|&i| hunk.lines[i].kind == LineKind::Removed)
+        .collect();
+    let added: Vec<usize> = (start..=end)
+        .filter(|&i| hunk.lines[i].kind == LineKind::Added)
+        .collect();
+    if line.kind == LineKind::Removed {
+        let pos = removed.iter().position(|&i| i == li).unwrap_or(usize::MAX);
+        if let Some(&a) = added.get(pos) {
+            return word_diff_ranges(&line.text, &hunk.lines[a].text).0;
+        }
+    } else {
+        let pos = added.iter().position(|&i| i == li).unwrap_or(usize::MAX);
+        if let Some(&r) = removed.get(pos) {
+            return word_diff_ranges(&hunk.lines[r].text, &line.text).1;
+        }
+    }
+    Vec::new()
+}
+
+pub fn percent_encode(input: &str) -> String {
+    let mut out = String::new();
+    for byte in input.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Encode a repo path segment-by-segment, keeping `/` separators.
+pub fn encode_path(path: &str) -> String {
+    path.split('/')
+        .map(percent_encode)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+pub fn base64_encode(data: &[u8]) -> String {
+    const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0] as u32,
+            *chunk.get(1).unwrap_or(&0) as u32,
+            *chunk.get(2).unwrap_or(&0) as u32,
+        ];
+        let n = (b[0] << 16) | (b[1] << 8) | b[2];
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn provider_http_error(provider: &str, resp: &ehttp::Response) -> String {
+    let hint = match resp.status {
+        401 => " — authentication failed: check your token/PAT.",
+        403 => " — forbidden: token may lack permission, or rate limit hit.",
+        404 => " — not found: check the repo/project and branch names (private repos also return 404 without a valid token).",
+        _ => "",
+    };
+    let body: String = resp.text().unwrap_or("").chars().take(300).collect();
+    format!(
+        "{provider} returned {} {}{hint}\n{body}",
+        resp.status, resp.status_text
+    )
+}
+
+fn github_error(resp: &ehttp::Response) -> String {
+    provider_http_error("GitHub", resp)
+}
+
+fn decode_image(bytes: &[u8]) -> Result<DecodedImage, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("Could not decode image: {e}"))?;
+    // Cap texture size for very large images.
+    let img = if img.width() > 2048 || img.height() > 2048 {
+        img.thumbnail(2048, 2048)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    Ok(DecodedImage {
+        width: rgba.width(),
+        height: rgba.height(),
+        rgba: rgba.into_raw(),
+    })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_git(repo: &str, args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(args)
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn run_git(_repo: &str, _args: &[&str]) -> Result<String, String> {
+    Err("git is not available in the browser".into())
+}
+
+fn local_git_show(repo: &str, git_ref: &str, path: &str) -> Result<Vec<u8>, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .arg("show")
+            .arg(format!("{git_ref}:{path}"))
+            .output()
+            .map_err(|e| format!("could not run git: {e}"))?;
+        if output.status.success() {
+            Ok(output.stdout)
+        } else {
+            Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (repo, git_ref, path);
+        Err("git is not available in the browser".into())
+    }
+}
+
+pub fn parse_git_log(text: &str) -> Vec<CommitInfo> {
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split('\u{1f}');
+            Some(CommitInfo {
+                short_hash: parts.next()?.to_owned(),
+                author: parts.next()?.to_owned(),
+                date: parts.next()?.to_owned(),
+                subject: parts.next().unwrap_or("").to_owned(),
+            })
+        })
+        .collect()
+}
+
+pub fn parse_github_commits(bytes: &[u8]) -> Result<Vec<CommitInfo>, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid GitHub JSON: {e}"))?;
+    let commits = value
+        .get("commits")
+        .and_then(|c| c.as_array())
+        .ok_or("GitHub compare response has no commits array")?;
+    Ok(commits
+        .iter()
+        .map(|c| {
+            let sha = c.get("sha").and_then(|s| s.as_str()).unwrap_or("");
+            let commit = c.get("commit");
+            let author = commit
+                .and_then(|c| c.get("author"))
+                .and_then(|a| a.get("name"))
+                .and_then(|n| n.as_str())
+                .unwrap_or("")
+                .to_owned();
+            let date = commit
+                .and_then(|c| c.get("author"))
+                .and_then(|a| a.get("date"))
+                .and_then(|d| d.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(10)
+                .collect();
+            let subject = commit
+                .and_then(|c| c.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("")
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_owned();
+            CommitInfo {
+                short_hash: sha.chars().take(7).collect(),
+                author,
+                date,
+                subject,
+            }
+        })
+        .collect())
+}
+
+/// GitLab compare API -> (unified diff text, commits).
+pub fn parse_gitlab_compare(bytes: &[u8]) -> Result<(String, Vec<CommitInfo>), String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid GitLab JSON: {e}"))?;
+    let mut text = String::new();
+    if let Some(diffs) = value.get("diffs").and_then(|d| d.as_array()) {
+        for diff in diffs {
+            let old_path = diff.get("old_path").and_then(|p| p.as_str()).unwrap_or("");
+            let new_path = diff
+                .get("new_path")
+                .and_then(|p| p.as_str())
+                .unwrap_or(old_path);
+            let new_file = diff
+                .get("new_file")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
+            let deleted = diff
+                .get("deleted_file")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
+            let renamed = diff
+                .get("renamed_file")
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false);
+            text.push_str(&format!("diff --git a/{old_path} b/{new_path}\n"));
+            if new_file {
+                text.push_str("new file mode 100644\n");
+            }
+            if deleted {
+                text.push_str("deleted file mode 100644\n");
+            }
+            if renamed {
+                text.push_str(&format!("rename from {old_path}\nrename to {new_path}\n"));
+            }
+            let body = diff.get("diff").and_then(|d| d.as_str()).unwrap_or("");
+            if body.is_empty() {
+                // Binary or mode-only change.
+                text.push_str(&format!(
+                    "Binary files a/{old_path} and b/{new_path} differ\n"
+                ));
+            } else {
+                text.push_str(&format!(
+                    "--- {}\n+++ {}\n",
+                    if new_file {
+                        "/dev/null".to_owned()
+                    } else {
+                        format!("a/{old_path}")
+                    },
+                    if deleted {
+                        "/dev/null".to_owned()
+                    } else {
+                        format!("b/{new_path}")
+                    }
+                ));
+                text.push_str(body);
+                if !body.ends_with('\n') {
+                    text.push('\n');
+                }
+            }
+        }
+    }
+    let commits = value
+        .get("commits")
+        .and_then(|c| c.as_array())
+        .map(|commits| {
+            commits
+                .iter()
+                .map(|c| CommitInfo {
+                    short_hash: c
+                        .get("short_id")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    author: c
+                        .get("author_name")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                    date: c
+                        .get("authored_date")
+                        .or_else(|| c.get("created_at"))
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .chars()
+                        .take(10)
+                        .collect(),
+                    subject: c
+                        .get("title")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((text, commits))
+}
+
+pub fn parse_azure_changes(bytes: &[u8]) -> Result<Vec<AzureChange>, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid Azure DevOps JSON: {e}"))?;
+    let changes = value
+        .get("changes")
+        .and_then(|c| c.as_array())
+        .ok_or("Azure DevOps diff response has no changes array")?;
+    Ok(changes
+        .iter()
+        .filter(|c| {
+            !c.get("item")
+                .and_then(|i| i.get("isFolder"))
+                .and_then(|b| b.as_bool())
+                .unwrap_or(false)
+        })
+        .filter_map(|c| {
+            let path = c
+                .get("item")
+                .and_then(|i| i.get("path"))
+                .and_then(|p| p.as_str())?
+                .to_owned();
+            let change_type = c
+                .get("changeType")
+                .and_then(|t| t.as_str())
+                .unwrap_or("edit")
+                .to_ascii_lowercase();
+            Some(AzureChange { path, change_type })
+        })
+        .collect())
+}
+
+pub fn parse_azure_commits(bytes: &[u8]) -> Result<Vec<CommitInfo>, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid Azure DevOps JSON: {e}"))?;
+    let commits = value
+        .get("value")
+        .and_then(|c| c.as_array())
+        .ok_or("Azure DevOps commits response has no value array")?;
+    Ok(commits
+        .iter()
+        .map(|c| {
+            let id = c.get("commitId").and_then(|s| s.as_str()).unwrap_or("");
+            CommitInfo {
+                short_hash: id.chars().take(7).collect(),
+                author: c
+                    .get("author")
+                    .and_then(|a| a.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("")
+                    .to_owned(),
+                date: c
+                    .get("author")
+                    .and_then(|a| a.get("date"))
+                    .and_then(|d| d.as_str())
+                    .unwrap_or("")
+                    .chars()
+                    .take(10)
+                    .collect(),
+                subject: c
+                    .get("comment")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .to_owned(),
+            }
+        })
+        .collect())
+}
+
+/// Generate a git-style unified diff for one file (Azure DevOps path).
+pub fn make_unified_diff(
+    path: &str,
+    base: &str,
+    head: &str,
+    context: usize,
+    added: bool,
+    deleted: bool,
+) -> String {
+    let diff = similar::TextDiff::from_lines(base, head);
+    let body = diff
+        .unified_diff()
+        .context_radius(context)
+        .header(
+            &if added {
+                "/dev/null".to_owned()
+            } else {
+                format!("a/{path}")
+            },
+            &if deleted {
+                "/dev/null".to_owned()
+            } else {
+                format!("b/{path}")
+            },
+        )
+        .to_string();
+    let mut out = format!("diff --git a/{path} b/{path}\n");
+    if added {
+        out.push_str("new file mode 100644\n");
+    }
+    if deleted {
+        out.push_str("deleted file mode 100644\n");
+    }
+    out.push_str(&body);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+// --- Viewed-state persistence (native file / web localStorage) ---
+
+#[cfg(target_arch = "wasm32")]
+fn viewed_state_key(title: &str) -> String {
+    format!("diffosaur:viewed:{title}")
+}
+
+fn save_viewed_state(title: &str, paths: &[String]) {
+    let Ok(_json) = serde_json::to_string(paths) else {
+        return;
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let dir = std::path::Path::new(&home).join(".diffosaur");
+            if std::fs::create_dir_all(&dir).is_ok() {
+                // One JSON object: title -> [viewed paths]. Tokens are
+                // never stored here.
+                let file = dir.join("viewed.json");
+                let mut map: serde_json::Map<String, serde_json::Value> = std::fs::read(&file)
+                    .ok()
+                    .and_then(|b| serde_json::from_slice(&b).ok())
+                    .unwrap_or_default();
+                map.insert(
+                    title.to_owned(),
+                    serde_json::Value::Array(
+                        paths
+                            .iter()
+                            .map(|p| serde_json::Value::String(p.clone()))
+                            .collect(),
+                    ),
+                );
+                if let Ok(text) = serde_json::to_string(&map) {
+                    let _ = std::fs::write(file, text);
+                }
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(window) = eframe::web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                let _ = storage.set_item(&viewed_state_key(title), &_json);
+            }
+        }
+    }
+}
+
+fn load_viewed_state(title: &str) -> Vec<String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            let file = std::path::Path::new(&home)
+                .join(".diffosaur")
+                .join("viewed.json");
+            if let Ok(bytes) = std::fs::read(file) {
+                if let Ok(map) =
+                    serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
+                {
+                    if let Some(paths) = map.get(title).and_then(|v| v.as_array()) {
+                        return paths
+                            .iter()
+                            .filter_map(|p| p.as_str().map(str::to_owned))
+                            .collect();
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(window) = eframe::web_sys::window() {
+            if let Ok(Some(storage)) = window.local_storage() {
+                if let Ok(Some(json)) = storage.get_item(&viewed_state_key(title)) {
+                    if let Ok(paths) = serde_json::from_str::<Vec<String>>(&json) {
+                        return paths;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitlab_compare_fixture() {
+        let json = br#"{
+            "commits": [{"short_id":"abc1234","author_name":"Farzad","authored_date":"2026-12-12T10:00:00+01:00","title":"Fix thing"}],
+            "diffs": [{"old_path":"src/a.rs","new_path":"src/a.rs","new_file":false,"deleted_file":false,"renamed_file":false,
+                       "diff":"@@ -1 +1 @@\n-old\n+new\n"}]
+        }"#;
+        let (text, commits) = parse_gitlab_compare(json).unwrap();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "Fix thing");
+        let parsed = parse_unified_diff(&text);
+        assert_eq!(parsed.files.len(), 1);
+        assert_eq!(parsed.files[0].additions(), 1);
+    }
+
+    #[test]
+    fn azure_fixtures() {
+        let changes = parse_azure_changes(
+            br#"{"changes":[{"item":{"path":"/src/a.rs","isFolder":false},"changeType":"edit"},
+                            {"item":{"path":"/src","isFolder":true},"changeType":"edit"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].path, "/src/a.rs");
+        let commits = parse_azure_commits(
+            br#"{"value":[{"commitId":"1234567890","author":{"name":"Farzad","date":"2026-12-12T10:00:00Z"},"comment":"Subject\n\nBody"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(commits[0].short_hash, "1234567");
+        assert_eq!(commits[0].subject, "Subject");
+        let diff = make_unified_diff("src/a.rs", "old\n", "new\n", 3, false, false);
+        let parsed = parse_unified_diff(&diff);
+        assert_eq!(parsed.files[0].additions(), 1);
+        assert_eq!(parsed.files[0].deletions(), 1);
+    }
+
+    #[test]
+    fn encoding_and_base64() {
+        assert_eq!(percent_encode("group/project"), "group%2Fproject");
+        assert_eq!(encode_path("a b/c.rs"), "a%20b/c.rs");
+        assert_eq!(base64_encode(b":pat"), "OnBhdA==");
+    }
+}

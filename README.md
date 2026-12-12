@@ -1,0 +1,252 @@
+# Diffosaur 🦖
+
+**A GPU-rendered diff viewer in Rust for humans and AI agents.**
+
+Un visualizzatore di diff git in **Rust**, con interfaccia renderizzata
+**interamente dalla GPU**, utilizzabile sia come app **desktop** sia nel
+**browser** dallo stesso codice. Confronta due branch (locali o remoti)
+in stile GitHub: vista unificata o side-by-side, tema chiaro/scuro,
+lista file, commit, immagini before/after, anteprima Markdown e altro.
+Funziona su **desktop e browser** e supporta **GitHub, GitLab, Azure DevOps e repository locali**.
+Il repository pubblico sarà `fmoghaddampoor/diffosaur` (da creare: per ora il codice è solo locale).
+La roadmap completa con lo stato di ogni funzione è in
+[ROADMAP.md](ROADMAP.md).
+
+## Perché è "solo GPU"
+
+L'interfaccia è costruita con **egui** e renderizzata da **eframe con il
+renderer `wgpu` soltanto**: la feature `glow` (OpenGL) non è abilitata
+(vedi `Cargo.toml`). Ogni widget, testo, riga di diff, immagine e icona
+viene tessellato da egui e disegnato da wgpu — Vulkan/Metal/DX12 sul
+desktop, WebGPU nel browser (con fallback WebGL2 gestito da wgpu).
+Non c'è nessun DOM, nessun canvas 2D del browser, nessuna UI nativa del
+sistema operativo: ogni pixel che vedi è un triangolo disegnato dalla GPU.
+
+## Avvio desktop
+
+Requisiti: Rust stabile (installabile da <https://rustup.rs>) e `git`
+nel PATH per la modalità locale.
+
+```sh
+cargo run            # build di debug
+cargo run --release  # build ottimizzata
+```
+
+All'avvio viene mostrato un diff di esempio (con file Rust, Markdown e
+un'immagine) così puoi provare subito vista unificata/side-by-side,
+temi, occhio "Viewed", anteprima Markdown, slider immagini e tab Commits.
+
+## Avvio nel browser (WebAssembly)
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install trunk        # una tantum
+trunk serve                # http://127.0.0.1:8080
+trunk build --release      # output statico in dist/
+```
+
+Nel browser non è possibile accedere a repository locali: usa GitHub,
+GitLab, Azure DevOps oppure incolla/trascina un diff.
+
+### Deep link web
+
+La build web legge i parametri dalla query string, così uno strumento AI
+(o uno script) può aprire direttamente un confronto:
+
+```
+https://tuo-host/diffosaur/?provider=github&repo=owner/repo&base=main&head=feature&theme=dark&view=split
+```
+
+Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
+`instance` (GitLab), `org`/`project` (Azure), `theme` (`dark|light`),
+`view` (`unified|split`).
+
+## Confrontare due branch
+
+Selettore provider in alto: **Local / GitHub / GitLab / Azure DevOps /
+Paste diff**. Il pulsante **Swap** scambia base e head e ri-esegue il
+confronto (per diff incollati/di esempio scambia i campi).
+
+- **Local** (desktop): percorso del repo + ref base/head. Esegue
+  `git diff base...head` (three-dot, come GitHub). I ref possono essere
+  branch locali o remote-tracking, es. `main` vs `origin/feature`:
+  è così che si confronta locale vs remoto. Con "git fetch first"
+  aggiorna prima i ref remoti. I commit sono `git log base..head`.
+- **GitHub**: `owner/repo` + branch base/head, via compare API
+  (`Accept: application/vnd.github.diff` per il diff, JSON per i commit).
+- **GitLab**: URL istanza (default `https://gitlab.com`, quindi anche
+  self-hosted) + progetto `group/project` + base/head, via
+  `GET /api/v4/projects/:id/repository/compare?from=…&to=…`.
+- **Azure DevOps**: organization, project, repository, base/head.
+  Usa la REST API 7.1 (`diffs/commits` per i file cambiati, `commits`
+  per la lista commit) e genera il diff unificato localmente dai
+  contenuti base/target (crate `similar`). **Nota:** implementato sulle
+  forme documentate dell'API e testato con fixture JSON, ma non ancora
+  verificato end-to-end con un'organizzazione/PAT reali.
+- **Paste diff**: incolla l'output di `git diff`. Funziona ovunque.
+  Puoi anche **trascinare** un file `.patch`/`.diff`, un'immagine, o
+  (desktop) la cartella di un repo nella finestra.
+
+### Token per repository privati (opzionali)
+
+I repo pubblici funzionano senza token. Per quelli privati puoi inserire
+un token nel campo dedicato: viene tenuto **solo in memoria per la
+sessione**, mai scritto su disco, nei log o in questo README, e non è
+accettato da riga di comando (per non finire in cronologia shell/processi).
+
+- **GitHub**: fine-grained PAT con permesso *Contents: Read-only* sul
+  repo (Settings → Developer settings → Personal access tokens →
+  Fine-grained tokens). Inviato come `Authorization: Bearer …`.
+- **GitLab**: Personal Access Token con scope `read_api` (o
+  `read_repository`) (User settings → Access tokens). Inviato come
+  header `PRIVATE-TOKEN`.
+- **Azure DevOps**: PAT con scope *Code: Read* (User settings →
+  Personal access tokens). Inviato come Basic auth con username vuoto.
+
+Errori 401/403/404 mostrano messaggi distinti (token errato vs permessi
+vs repo/branch non trovato; i repo privati senza token valido danno 404).
+Per il `--summary` headless su repo privati, imposta la variabile
+d'ambiente `DIFFOSAUR_TOKEN`.
+
+## Funzioni principali
+
+- **Vista unificata / side-by-side** con toggle in evidenza; numeri di
+  riga vecchi/nuovi, righe verdi/rosse stile GitHub.
+- **Tema chiaro/scuro**.
+- **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
+  click per un singolo file o tutti, navigazione Prev/Next
+  (pulsanti, frecce, `j`/`k`), file selezionato evidenziato.
+- **Occhio "Viewed"** disegnato in GPU: marca i file visti, li collassa
+  e de-enfatizza, mostra il progresso `n/m files viewed`, opzione per
+  nasconderli. Lo stato è persistente (file locale sul desktop,
+  `localStorage` sul web).
+- **Commit**: tab con hash breve, autore, data e oggetto dei commit tra
+  base e head, come in Azure DevOps.
+- **Immagini** PNG/JPEG/GIF/WebP/BMP cambiate: before/after
+  side-by-side, slider, toggle; gestite aggiunte/cancellazioni.
+  I byte arrivano da `git show ref:path` (locale), contents API raw
+  (GitHub), files raw (GitLab) o items (Azure) e sono decodificati con
+  il crate `image` e caricati come texture GPU. Se la sorgente non ha i
+  byte (es. diff incollato) viene mostrato un placeholder esplicito.
+- **Markdown**: per i file `.md` cambiati, toggle Diff/Preview con
+  anteprima renderizzata (renderer leggero proprio: titoli, grassetto/
+  corsivo/codice, liste, citazioni, blocchi di codice, link come testo).
+  La preview ricostruisce il contenuto head dagli hunk (contesto + righe
+  aggiunte) ed è etichettata come tale.
+- **Syntax highlighting** leggero (tokenizer proprio): Rust,
+  TypeScript/JavaScript, Python e fallback generico (JSON/TOML/Markdown…),
+  colori GitHub in entrambi i temi, composto con gli sfondi +/-.
+- **Word-level diff**: nelle righe accoppiate sono evidenziate solo le
+  parole cambiate, con sfondo più forte.
+- **Selezione testo**: trascina per selezionare (anche tra righe),
+  doppio click per la parola, Ctrl/Cmd+C per copiare, tasto destro per
+  il menu "Copy line". Le altre occorrenze del testo selezionato
+  vengono evidenziate nel diff visibile.
+- **Ignora whitespace**: in locale passa `-w` a git; con gli altri
+  provider nasconde le coppie di righe che differiscono solo per spazi.
+- **Contesto / whole file**: contesto 3/10/25 righe (git locale e
+  generazione Azure; le API compare di GitHub/GitLab hanno contesto
+  fisso) e vista dell'intero file head per il file selezionato.
+- **Ricerca nel diff**: conteggio match, highlight, Prev/Next match
+  con salto al file giusto. Ctrl+F mette a fuoco la ricerca.
+- **Diff enormi**: la lista delle righe di testo è virtualizzata
+  (`ScrollArea::show_viewport`): vengono disegnate solo le righe
+  visibili, con altezze fisse e cache delle righe appiattite.
+- **Apri in VS Code**: desktop locale `code -g path:line`; GitHub apre
+  il link `github.dev` corrispondente.
+- **Scorciatoie**: `j`/`k`/frecce file precedente/successivo, `u` vista
+  unificata, `s` side-by-side, `t` tema, Ctrl+F ricerca.
+
+## Chiamarlo da Claude Code, Codex, Antigravity, Orca
+
+Questi strumenti supportano **server MCP** e **comandi shell**: non esiste
+un plugin nativo per nessuno di loro, ma entrambi i canali funzionano.
+
+### CLI
+
+```sh
+# Apri la GUI con un confronto già caricato
+diffosaur compare --repo ~/code/app --base main --head feature/login
+diffosaur compare --provider github --repo owner/repo --base main --head feature
+diffosaur compare --provider gitlab --instance https://gitlab.com --repo group/project --base main --head feature
+diffosaur compare --provider azure --org ORG --project P --repo R --base main --head feature
+diffosaur --patch change.patch --theme light --view split
+
+# Headless: JSON su stdout, nessuna GUI (per script e AI tool)
+diffosaur compare --repo . --base main --head HEAD --summary
+diffosaur --help
+```
+
+### Server MCP (stdio)
+
+```sh
+diffosaur mcp
+```
+
+Tool esposti: `compare_branches` (provider/repo/base/head → riepilogo
+JSON, con `open_gui: true` apre anche la GUI) e `open_diff`
+(`patch_text` o `patch_file` → apre la GUI e restituisce il riepilogo).
+
+Configurazione generica in formato `mcpServers` (adatta il percorso del
+binario; ogni strumento ha il suo file di config — es. `.mcp.json` per
+Claude Code, `~/.codex/config.toml` per Codex in formato TOML equivalente,
+le impostazioni MCP di Antigravity/Orca):
+
+```json
+{
+  "mcpServers": {
+    "diffosaur": {
+      "command": "/percorso/assoluto/diffosaur",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+Esempio TOML (Codex):
+
+```toml
+[mcp_servers.diffosaur]
+command = "/percorso/assoluto/diffosaur"
+args = ["mcp"]
+```
+
+## Limiti noti della v1
+
+- **Azure DevOps** non verificato end-to-end senza org/PAT reali;
+  parsing e generazione diff sono coperti da test con fixture.
+  Nel `--summary` headless Azure non riporta conteggi +/- (servirebbero
+  i contenuti di ogni file; la GUI li calcola).
+- **Selezione testo**: egui seleziona tra label adiacenti (drag
+  multi-riga, doppio click, Ctrl+C funzionano), ma la selezione non
+  attraversa pannelli/aree di scroll diverse e il menu contestuale
+  copia l'intera riga come fallback documentato.
+- **Virtualizzazione**: riguarda le righe di diff testuale; corpi
+  speciali (immagini, preview Markdown, whole-file) sono renderizzati
+  normalmente. Le righe lunghe non vanno a capo (scroll orizzontale).
+- **Markdown preview**: ricostruita dagli hunk, non dal file completo;
+  niente tabelle/immagini/HTML nel renderer leggero.
+- **Syntax highlighting**: per riga; commenti a blocco multi-riga e
+  template literal sono approssimati.
+- **Contesto espanso**: solo git locale (e generazione Azure); le API
+  compare di GitHub/GitLab restituiscono contesto fisso.
+- **Click su un commit**: mostra il dettaglio; per ispezionarlo usa
+  Compare con gli hash come base/head (caricamento per-commit in roadmap).
+- **GitLab self-hosted nel browser**: l'istanza deve permettere CORS
+  verso l'origine della pagina.
+- **VS Code**: solo locale desktop e link github.dev per GitHub.
+
+## Prossimi passi
+
+Syntax highlighting più ricco (tree-sitter), diff per-commit dalla lista
+commit, commenti inline stile review, virtualizzazione anche per le
+viste speciali, verifica Azure end-to-end, build web pubblicata con
+deep link pronti da condividere.
+
+## Test
+
+```sh
+cargo test                 # parser diff, markdown, syntax, provider, CLI, MCP
+cargo check                # desktop
+cargo check --target wasm32-unknown-unknown
+```

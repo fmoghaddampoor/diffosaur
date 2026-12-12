@@ -1,0 +1,35 @@
+[package]
+name = "diffosaur"
+version = "0.1.0"
+edition = "2021"
+description = "GPU-rendered (egui + wgpu) git diff viewer for desktop and browser"
+license = "MIT OR Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# HTTP client that works both natively and on wasm (GitHub API).
+# rustls-ring avoids the heavier aws-lc build on native; no effect on wasm.
+ehttp = { version = "0.8", default-features = false, features = ["rustls-ring", "platform-verifier"] }
+# Image decoding for changed PNG/JPEG/GIF/WebP/BMP files.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+log = "0.4"
+# Only used to parse the GitHub compare-API JSON (commits list).
+serde_json = "1.0"
+# Unified-diff generation for Azure DevOps (contents -> diff).
+similar = { version = "3", default-features = false, features = ["text"] }
+
+# eframe with the wgpu renderer ONLY: the `glow` (OpenGL) feature is
+# deliberately NOT enabled, so every pixel is drawn by wgpu
+# (Vulkan/Metal/DX12 natively, WebGPU/WebGL2 through wgpu in the browser).
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts"] }
+wasm-bindgen-futures = "0.4"
+wasm-bindgen = "0.2"
+
+[profile.release]
+opt-level = 2

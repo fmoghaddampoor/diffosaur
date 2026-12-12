@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+    <title>Diffosaur</title>
+    <!-- Trunk builds the Rust/WASM app; every pixel of the UI is then
+         drawn by wgpu (WebGPU, with WebGL2 fallback through wgpu). -->
+    <link data-trunk rel="rust" data-wasm-opt="2" />
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            overflow: hidden;
+            background: #0d1117;
+        }
+        #diffosaur-canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        #loading {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #e6edf3;
+            font-family: system-ui, sans-serif;
+        }
+    </style>
+</head>
+<body>
+    <div id="loading">Loading Diffosaur…</div>
+    <canvas id="diffosaur-canvas"></canvas>
+    <script type="module">
+        import init, { WebHandle } from './diffosaur.js';
+        async function main() {
+            await init();
+            const handle = new WebHandle();
+            await handle.start(document.getElementById('diffosaur-canvas'));
+            document.getElementById('loading').remove();
+        }
+        main();
+    </script>
+</body>
+</html>
