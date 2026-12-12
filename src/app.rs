@@ -27,6 +27,42 @@ enum SourceMode {
     Azure,
 }
 
+impl SourceMode {
+    const ALL: [SourceMode; 4] = [
+        SourceMode::Local,
+        SourceMode::GitHub,
+        SourceMode::GitLab,
+        SourceMode::Azure,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SourceMode::Local => "Local",
+            SourceMode::GitHub => "GitHub",
+            SourceMode::GitLab => "GitLab",
+            SourceMode::Azure => "Azure DevOps",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            SourceMode::Local => Icon::Folder,
+            SourceMode::GitHub => Icon::Globe,
+            SourceMode::GitLab => Icon::Triangle,
+            SourceMode::Azure => Icon::Cloud,
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            SourceMode::Local => "Compare branches in a git repository on this computer",
+            SourceMode::GitHub => "Compare branches in a GitHub repository",
+            SourceMode::GitLab => "Compare branches in a GitLab project (self-hosted supported)",
+            SourceMode::Azure => "Compare branches in an Azure DevOps repository",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ViewMode {
     Unified,
@@ -231,6 +267,10 @@ pub struct DiffViewerApp {
     search_query: String,
     search_current: Option<usize>,
     search_scroll_pending: bool,
+    /// Current Prev/Next navigation stop: (file, hunk) — hunk is None
+    /// for single-stop files (binary/image/Markdown preview/whole file).
+    nav_current: Option<(usize, Option<usize>)>,
+    nav_scroll_pending: bool,
     selected_text: String,
     /// Side-by-side split position: fraction of width for the base panel.
     split_ratio: f32,
@@ -313,6 +353,8 @@ impl Default for DiffViewerApp {
             search_query: String::new(),
             search_current: None,
             search_scroll_pending: false,
+            nav_current: None,
+            nav_scroll_pending: false,
             selected_text: String::new(),
             split_ratio: 0.5,
             sidebar_width: 300.0,
@@ -491,6 +533,8 @@ impl DiffViewerApp {
         self.whole_file.clear();
         self.whole_file_content.clear();
         self.search_current = None;
+        self.nav_current = None;
+        self.nav_scroll_pending = false;
         self.search_cache = None;
         self.visible_cache = None;
         self.md_content_cache.clear();
@@ -1064,26 +1108,62 @@ impl DiffViewerApp {
         self.visible_cache = Some((key.0, key.1, key.2, key.3, out.clone()));
         out
     }
-    fn step_file(&mut self, delta: isize) {
+    /// Navigation stops in order: one per hunk, or a single stop for
+    /// binary/image/no-hunk files and files shown as Markdown preview
+    /// or whole file.
+    fn nav_stops(&self, visible: &[usize]) -> Vec<(usize, Option<usize>)> {
+        let hunk_counts: Vec<usize> = self.diff.files.iter().map(|f| f.hunks.len()).collect();
+        let single: HashSet<usize> = self
+            .diff
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| {
+                f.binary
+                    || f.is_image()
+                    || self.md_preview.contains(i)
+                    || self.whole_file.contains(i)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        build_nav_stops(&hunk_counts, visible, &single)
+    }
+
+    fn first_nav_stop(&self, file: usize) -> (usize, Option<usize>) {
+        let f = &self.diff.files[file];
+        if f.binary
+            || f.is_image()
+            || f.hunks.is_empty()
+            || self.md_preview.contains(&file)
+            || self.whole_file.contains(&file)
+        {
+            (file, None)
+        } else {
+            (file, Some(0))
+        }
+    }
+
+    /// Prev/Next: step through hunks of the current file; at the end
+    /// of a file move to the next file's first hunk (Prev: previous
+    /// hunk, then previous file's last hunk). In All files mode this
+    /// walks hunks across files in order; in Single file mode the
+    /// selection follows when hunks run out.
+    fn step_diff(&mut self, delta: isize) {
         let visible = self.visible_indices();
         if visible.is_empty() {
             return;
         }
-        let next = match self.selected {
-            None => {
-                if delta >= 0 {
-                    visible[0]
-                } else {
-                    *visible.last().unwrap()
-                }
-            }
-            Some(cur) => {
-                let pos = visible.iter().position(|i| *i == cur).unwrap_or(0) as isize;
-                let new_pos = (pos + delta).clamp(0, visible.len() as isize - 1);
-                visible[new_pos as usize]
-            }
+        let stops = self.nav_stops(&visible);
+        let Some(target) = next_nav_stop(&stops, self.nav_current, delta) else {
+            return;
         };
-        self.selected = Some(next);
+        self.nav_current = Some(target);
+        self.nav_scroll_pending = true;
+        // Make sure the target hunk is actually rendered.
+        self.collapsed_files.remove(&target.0);
+        if self.selected.is_some() {
+            self.selected = Some(target.0);
+        }
         self.tab = MainTab::Diff;
     }
 }
@@ -1553,6 +1633,7 @@ impl DiffViewerApp {
         let next = (cur + delta).rem_euclid(matches.len() as isize) as usize;
         self.search_current = Some(next);
         self.selected = Some(matches[next].0);
+        self.nav_current = Some((matches[next].0, Some(matches[next].1)));
         self.tab = MainTab::Diff;
         self.search_scroll_pending = true;
     }
@@ -1561,8 +1642,12 @@ impl DiffViewerApp {
 impl DiffViewerApp {
     fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
-        // GitHub-like grouping, row 1: app title, Diff/Commits tabs,
-        // file navigation, theme icon.
+        // GitHub-like grouping, row 1: app title and Diff/Commits tabs
+        // on the left (Prev/Next file live above the diff panels:
+        // Prev at the far left, Next at the far right); theme icon
+        // and the provider
+        // dropdown right-aligned. The provider lives in ONE dropdown
+        // (no separate provider button row), so the top stays tight.
         ui.horizontal_wrapped(|ui| {
             ui.heading("Diffosaur");
             ui.separator();
@@ -1584,33 +1669,6 @@ impl DiffViewerApp {
             {
                 self.tab = MainTab::Commits;
             }
-            ui.separator();
-            if icon_button(ui, &palette, Icon::Prev, "Prev file", false)
-                .on_hover_text("Previous file (k / Up)")
-                .clicked()
-            {
-                self.step_file(-1);
-            }
-            if icon_button(ui, &palette, Icon::Next, "Next file", false)
-                .on_hover_text("Next file (j / Down)")
-                .clicked()
-            {
-                self.step_file(1);
-            }
-            ui.separator();
-            // Icon-only theme toggle: sun in dark mode (tap for light),
-            // moon in light mode (tap for dark). Painter-drawn, so it
-            // renders identically on desktop and wasm.
-            if theme_toggle_button(ui, self.dark, &palette)
-                .on_hover_text(if self.dark {
-                    "Switch to light theme (t)"
-                } else {
-                    "Switch to dark theme (t)"
-                })
-                .clicked()
-            {
-                self.dark = !self.dark;
-            }
             if self.pending > 0 {
                 ui.spinner();
                 ui.label("Loading\u{2026}");
@@ -1622,42 +1680,44 @@ impl DiffViewerApp {
             if !self.title.is_empty() && self.view_mode == ViewMode::Unified {
                 ui.colored_label(palette.muted, &self.title);
             }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Provider:");
-            for (mode, label, tip, icon) in [
-                (
-                    SourceMode::Local,
-                    "Local",
-                    "Compare branches in a git repository on this computer",
-                    Icon::Folder,
-                ),
-                (
-                    SourceMode::GitHub,
-                    "GitHub",
-                    "Compare branches in a GitHub repository",
-                    Icon::Globe,
-                ),
-                (
-                    SourceMode::GitLab,
-                    "GitLab",
-                    "Compare branches in a GitLab project (self-hosted supported)",
-                    Icon::Triangle,
-                ),
-                (
-                    SourceMode::Azure,
-                    "Azure DevOps",
-                    "Compare branches in an Azure DevOps repository",
-                    Icon::Cloud,
-                ),
-            ] {
-                if icon_button(ui, &palette, icon, label, self.mode == mode)
-                    .on_hover_text(tip)
+            // Right-aligned group. In right-to-left layout the first
+            // widget added is the rightmost: provider dropdown at the
+            // far right edge, its icon just left of it, then the theme
+            // icon. Visual order: [sun/moon] | [icon][Provider v].
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("provider")
+                    .selected_text(self.mode.label())
+                    .width(150.0)
+                    .show_ui(ui, |ui| {
+                        for mode in SourceMode::ALL {
+                            ui.horizontal(|ui| {
+                                icon_label(ui, &palette, mode.icon());
+                                ui.selectable_value(&mut self.mode, mode, mode.label())
+                                    .on_hover_text(mode.tooltip());
+                            });
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Provider: where the branches come from (Local, GitHub, GitLab, Azure DevOps)",
+                    );
+                icon_label(ui, &palette, self.mode.icon());
+                ui.separator();
+                // Icon-only theme toggle: sun in dark mode (tap for
+                // light), moon in light mode (tap for dark).
+                // Painter-drawn, so it renders identically on desktop
+                // and wasm.
+                if theme_toggle_button(ui, self.dark, &palette)
+                    .on_hover_text(if self.dark {
+                        "Switch to light theme (t)"
+                    } else {
+                        "Switch to dark theme (t)"
+                    })
                     .clicked()
                 {
-                    self.mode = mode;
+                    self.dark = !self.dark;
                 }
-            }
+            });
         });
         // Source inputs
         let ctx = ui.ctx().clone();
@@ -2010,9 +2070,11 @@ impl DiffViewerApp {
                 if want_all {
                     self.selected = None;
                     self.search_current = None;
+                    self.nav_current = None;
                 } else if self.selected.is_none() {
                     // Enter single-file mode on the first visible file.
                     self.selected = self.visible_indices().first().copied();
+                    self.nav_current = self.selected.map(|i| self.first_nav_stop(i));
                 }
             }
             let search_enabled = self.selected.is_some();
@@ -2167,8 +2229,13 @@ impl DiffViewerApp {
                         if ui
                             .add_sized(
                                 [path_width, 28.0],
-                                egui::Button::selectable(self.selected == Some(idx), text)
-                                    .truncate(),
+                                egui::Button::selectable(
+                                    self.selected == Some(idx)
+                                        || (self.selected.is_none()
+                                            && self.nav_current.map(|n| n.0) == Some(idx)),
+                                    text,
+                                )
+                                .truncate(),
                             )
                             .on_hover_text(format!(
                                 "{path}\nClick to see only this file\u{2019}s changes"
@@ -2176,6 +2243,7 @@ impl DiffViewerApp {
                             .clicked()
                         {
                             self.selected = Some(idx);
+                            self.nav_current = Some(self.first_nav_stop(idx));
                             self.tab = MainTab::Diff;
                         }
                         ui.colored_label(palette.success, format!("+{adds}"));
@@ -2307,18 +2375,28 @@ impl DiffViewerApp {
             );
             return;
         }
-        // Side-by-side: branch headers for the two panels, with the
-        // swap button centered between them — shown only when a
-        // comparison with both branches is loaded.
-        if self.view_mode == ViewMode::Split {
-            if let Some((base, head)) = self.loaded_branches() {
-                let ctx = ui.ctx().clone();
-                if split_panel_header_ui(ui, &base, &head, &palette, self.split_ratio) {
-                    self.swap_loaded_branches(&ctx);
-                    return;
-                }
-                ui.add_space(6.0);
+        // Header strip above the diff panel(s): Prev file at the far
+        // left (before the diff), Next file at the far right (after
+        // the diff); in side-by-side with a loaded comparison the
+        // branch names and center swap sit between them.
+        {
+            let branches = if self.view_mode == ViewMode::Split {
+                self.loaded_branches()
+            } else {
+                None
+            };
+            let ctx = ui.ctx().clone();
+            let (swap_clicked, nav_delta) =
+                panel_header_ui(ui, branches.as_ref(), &palette, self.split_ratio);
+            if swap_clicked {
+                self.swap_loaded_branches(&ctx);
+                return;
             }
+            if nav_delta != 0 {
+                self.step_diff(nav_delta);
+                return;
+            }
+            ui.add_space(6.0);
         }
         // Special bodies (images, Markdown preview, whole file) have
         // variable height and are rendered normally; plain text diffs go
@@ -2334,16 +2412,26 @@ impl DiffViewerApp {
         // Take the diff out so file references don't fight &mut self.
         let diff = std::mem::take(&mut self.diff);
         if special {
-            egui::ScrollArea::both()
+            let mut scroll_area = egui::ScrollArea::both()
                 .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for &idx in &visible {
-                        self.file_header_ui(ui, idx, &diff.files[idx], &palette);
-                        self.file_body_ui(ui, idx, &diff.files[idx], &palette);
-                        ui.add_space(10.0);
-                    }
-                });
+                .id_salt("special_diff_scroll");
+            if self.nav_scroll_pending {
+                // Variable-height bodies have no row offsets to jump
+                // to; in Single file mode the stop is the file itself,
+                // so scroll to its top.
+                if self.selected.is_some() {
+                    scroll_area = scroll_area.vertical_scroll_offset(0.0);
+                }
+                self.nav_scroll_pending = false;
+            }
+            scroll_area.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                for &idx in &visible {
+                    self.file_header_ui(ui, idx, &diff.files[idx], &palette);
+                    self.file_body_ui(ui, idx, &diff.files[idx], &palette);
+                    ui.add_space(10.0);
+                }
+            });
         } else {
             self.virtual_diff_ui(ui, &diff, &visible, &palette);
         }
@@ -2363,6 +2451,7 @@ impl DiffViewerApp {
         collapsed.sort_unstable();
         collapsed.hash(&mut h);
         self.selected.hash(&mut h);
+        self.nav_current.hash(&mut h);
         h.finish()
     }
 
@@ -2372,7 +2461,11 @@ impl DiffViewerApp {
             let file = &diff.files[idx];
             self.flat_rows.push(FlatRow::FileHeader(idx));
             let viewed = self.viewed.get(idx).copied().unwrap_or(false);
-            if self.collapsed_files.contains(&idx) || (viewed && self.selected != Some(idx)) {
+            if self.collapsed_files.contains(&idx)
+                || (viewed
+                    && self.selected != Some(idx)
+                    && self.nav_current.map(|n| n.0) != Some(idx))
+            {
                 continue;
             }
             if file.binary || file.hunks.is_empty() {
@@ -2490,6 +2583,27 @@ impl DiffViewerApp {
             }
             self.search_scroll_pending = false;
         }
+        // Scroll to the current Prev/Next navigation stop.
+        if self.nav_scroll_pending {
+            if let Some((fi, hi)) = self.nav_current {
+                let mut y = None;
+                for (row, offset) in self.flat_rows.iter().zip(&self.flat_offsets) {
+                    let hit = match row {
+                        FlatRow::HunkHeader(f, h) => *f == fi && Some(*h) == hi,
+                        FlatRow::FileHeader(f) => *f == fi && hi.is_none(),
+                        _ => false,
+                    };
+                    if hit {
+                        y = Some(*offset);
+                        break;
+                    }
+                }
+                if let Some(y) = y {
+                    scroll_area = scroll_area.vertical_scroll_offset((y - 40.0).max(0.0));
+                }
+            }
+            self.nav_scroll_pending = false;
+        }
 
         // Take rows/offsets out instead of cloning them every frame
         // (100k+ rows); restored after drawing.
@@ -2545,14 +2659,23 @@ impl DiffViewerApp {
             }
             FlatRow::HunkHeader(idx, hi) => {
                 let hunk = &diff.files[idx].hunks[hi];
+                let current = self.nav_current == Some((idx, Some(hi)));
                 egui::Frame::new()
-                    .fill(palette.hunk_bg)
+                    .fill(if current {
+                        palette.accent
+                    } else {
+                        palette.hunk_bg
+                    })
                     .inner_margin(Margin::symmetric(6, 1))
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(hunk.header())
                                 .font(FontId::monospace(12.0))
-                                .color(palette.hunk_fg),
+                                .color(if current {
+                                    Color32::WHITE
+                                } else {
+                                    palette.hunk_fg
+                                }),
                         );
                     });
             }
@@ -3584,10 +3707,10 @@ impl eframe::App for DiffViewerApp {
         }
         if !typing {
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::J)) {
-                self.step_file(1);
+                self.step_diff(1);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::K)) {
-                self.step_file(-1);
+                self.step_diff(-1);
             }
             if ctx.input(|i| i.key_pressed(egui::Key::U)) {
                 self.view_mode = ViewMode::Unified;
@@ -4051,21 +4174,38 @@ fn swap_button(ui: &mut egui::Ui, enabled: bool, palette: &Palette) -> egui::Res
     response
 }
 
-/// Header strip above the side-by-side panels: base branch on the
-/// left half, head branch on the right half, swap button centered
-/// between the two panels. Returns true when swap was clicked.
-fn split_panel_header_ui(
+/// Prev/Next file buttons, right-aligned. In right-to-left layout
+/// the first widget added is the rightmost, so Next is added first
+/// and Prev ends up to its left. Returns -1, 0 or +1.
+/// Width of an icon+label nav button, matching `icon_button`.
+fn nav_button_width(ui: &egui::Ui, label: &str) -> f32 {
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), FontId::proportional(14.0), Color32::WHITE)
+        .size()
+        .x
+        + 38.0
+}
+
+/// Header strip above the diff panel(s). Prev file sits at the far
+/// LEFT of the strip (before the diff), Next file at the far RIGHT
+/// (after the diff). With a loaded side-by-side comparison
+/// (`branches` present), the base/head branch labels and the swap
+/// button centered between the two panels sit between them.
+/// Returns (swap_clicked, nav_delta).
+fn panel_header_ui(
     ui: &mut egui::Ui,
-    base: &str,
-    head: &str,
+    branches: Option<&(String, String)>,
     palette: &Palette,
     split_ratio: f32,
-) -> bool {
+) -> (bool, isize) {
     // Clear breathing room between the swap button and the branch
     // names on both sides, so neither label crowds the button.
     const LABEL_GAP: f32 = 18.0;
     const SWAP_W: f32 = 36.0;
+    const EDGE: f32 = 10.0;
+    const NAV_GAP: f32 = 12.0;
     let mut swap_clicked = false;
+    let mut nav_delta = 0;
     egui::Frame::new()
         .fill(palette.panel_bg)
         .stroke(Stroke::new(1.0, palette.border))
@@ -4074,46 +4214,79 @@ fn split_panel_header_ui(
         .inner_margin(Margin::symmetric(0, 6))
         .show(ui, |ui| {
             let total = ui.available_width();
-            // Swap button centered exactly on the panel divider.
-            let divider = total * split_ratio.clamp(0.2, 0.8);
-            let left_w = (divider - SWAP_W / 2.0 - LABEL_GAP - 10.0).max(40.0);
-            let right_w = (total - divider - SWAP_W / 2.0 - LABEL_GAP - 10.0).max(40.0);
+            let prev_w = nav_button_width(ui, "Prev file");
+            let next_w = nav_button_width(ui, "Next file");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                ui.add_space(10.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(left_w, 28.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(format!("Base: {base}")).strong())
-                                .truncate(),
-                        )
-                        .on_hover_text(format!("Base branch: {base}"));
-                    },
-                );
-                ui.add_space(LABEL_GAP);
-                if swap_button(ui, true, palette)
-                    .on_hover_text("Swap base and head (only shown when both branches are loaded)")
+                // Prev: far left, before the diff.
+                ui.add_space(EDGE);
+                if icon_button(ui, palette, Icon::Prev, "Prev file", false)
+                    .on_hover_text("Previous diff (hunk), then previous file (k / Up)")
                     .clicked()
                 {
-                    swap_clicked = true;
+                    nav_delta = -1;
                 }
-                ui.add_space(LABEL_GAP);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(right_w, 28.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.add(
-                            egui::Label::new(RichText::new(format!("Head: {head}")).strong())
-                                .truncate(),
+                if let Some((base, head)) = branches {
+                    // Swap button centered exactly on the panel divider;
+                    // branch labels truncate between Prev/Next and swap.
+                    let divider = total * split_ratio.clamp(0.2, 0.8);
+                    let left_w =
+                        (divider - SWAP_W / 2.0 - LABEL_GAP - EDGE - prev_w - NAV_GAP).max(40.0);
+                    let right_w =
+                        (total - divider - SWAP_W / 2.0 - LABEL_GAP - NAV_GAP - next_w - EDGE)
+                            .max(40.0);
+                    ui.add_space(NAV_GAP);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(left_w, 28.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(format!("Base: {base}")).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("Base branch: {base}"));
+                        },
+                    );
+                    ui.add_space(LABEL_GAP);
+                    if swap_button(ui, true, palette)
+                        .on_hover_text(
+                            "Swap base and head (only shown when both branches are loaded)",
                         )
-                        .on_hover_text(format!("Head branch: {head}"));
+                        .clicked()
+                    {
+                        swap_clicked = true;
+                    }
+                    ui.add_space(LABEL_GAP);
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(right_w, 28.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(format!("Head: {head}")).strong())
+                                    .truncate(),
+                            )
+                            .on_hover_text(format!("Head branch: {head}"));
+                        },
+                    );
+                }
+                // Next: far right, after the diff.
+                let remaining = ui.available_width();
+                ui.allocate_ui_with_layout(
+                    Vec2::new(remaining, 28.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.add_space(EDGE);
+                        if icon_button(ui, palette, Icon::Next, "Next file", false)
+                            .on_hover_text("Next diff (hunk), then next file (j / Down)")
+                            .clicked()
+                        {
+                            nav_delta = 1;
+                        }
                     },
                 );
             });
         });
-    swap_clicked
+    (swap_clicked, nav_delta)
 }
 fn theme_toggle_button(ui: &mut egui::Ui, dark: bool, palette: &Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
@@ -4857,6 +5030,68 @@ fn save_layout_state(split_ratio: f32, sidebar_width: f32, sidebar_collapsed: bo
     }
 }
 
+/// Ordered Prev/Next stops: one per hunk of each visible file, or a
+/// single `(file, None)` stop for files in `single` (binary/image/
+/// Markdown preview/whole file) and files without hunks.
+fn build_nav_stops(
+    hunk_counts: &[usize],
+    visible: &[usize],
+    single: &HashSet<usize>,
+) -> Vec<(usize, Option<usize>)> {
+    let mut stops = Vec::new();
+    for &file in visible {
+        let hunks = hunk_counts.get(file).copied().unwrap_or(0);
+        if hunks == 0 || single.contains(&file) {
+            stops.push((file, None));
+        } else {
+            stops.extend((0..hunks).map(|h| (file, Some(h))));
+        }
+    }
+    stops
+}
+
+/// Next/previous stop from `current`, clamped at both ends (no wrap).
+/// With no current stop, Next goes to the first stop and Prev to the
+/// last. A stale current stop (filter/mode changed) resolves to the
+/// nearest stop in the requested direction.
+fn next_nav_stop(
+    stops: &[(usize, Option<usize>)],
+    current: Option<(usize, Option<usize>)>,
+    delta: isize,
+) -> Option<(usize, Option<usize>)> {
+    if stops.is_empty() {
+        return None;
+    }
+    let Some(current) = current else {
+        return Some(if delta >= 0 {
+            stops[0]
+        } else {
+            *stops.last().unwrap()
+        });
+    };
+    if let Some(pos) = stops.iter().position(|s| *s == current) {
+        let next = (pos as isize + delta).clamp(0, stops.len() as isize - 1);
+        return Some(stops[next as usize]);
+    }
+    // Stale stop: order by (file, hunk) and take the nearest in the
+    // requested direction, clamped to the ends.
+    let key = |s: &(usize, Option<usize>)| (s.0, s.1.unwrap_or(0));
+    if delta >= 0 {
+        stops
+            .iter()
+            .find(|s| key(s) > key(&current))
+            .copied()
+            .or_else(|| stops.last().copied())
+    } else {
+        stops
+            .iter()
+            .rev()
+            .find(|s| key(s) < key(&current))
+            .copied()
+            .or_else(|| stops.first().copied())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4910,6 +5145,68 @@ mod tests {
         assert_eq!(percent_encode("group/project"), "group%2Fproject");
         assert_eq!(encode_path("a b/c.rs"), "a%20b/c.rs");
         assert_eq!(base64_encode(b":pat"), "OnBhdA==");
+    }
+
+    #[test]
+    fn nav_stops_walk_hunks_then_files() {
+        // File 0: 2 hunks, file 1: single stop (binary), file 2: 3 hunks.
+        let single: HashSet<usize> = [1].into_iter().collect();
+        let stops = build_nav_stops(&[2, 5, 3], &[0, 1, 2], &single);
+        assert_eq!(
+            stops,
+            vec![
+                (0, Some(0)),
+                (0, Some(1)),
+                (1, None),
+                (2, Some(0)),
+                (2, Some(1)),
+                (2, Some(2)),
+            ]
+        );
+        // No current: Next = first, Prev = last.
+        assert_eq!(next_nav_stop(&stops, None, 1), Some((0, Some(0))));
+        assert_eq!(next_nav_stop(&stops, None, -1), Some((2, Some(2))));
+        // Within a file, then across the file boundary.
+        assert_eq!(
+            next_nav_stop(&stops, Some((0, Some(0))), 1),
+            Some((0, Some(1)))
+        );
+        assert_eq!(
+            next_nav_stop(&stops, Some((0, Some(1))), 1),
+            Some((1, None))
+        );
+        assert_eq!(
+            next_nav_stop(&stops, Some((1, None)), 1),
+            Some((2, Some(0)))
+        );
+        // Prev reverses, landing on the previous file's last hunk.
+        assert_eq!(
+            next_nav_stop(&stops, Some((2, Some(0))), -1),
+            Some((1, None))
+        );
+        assert_eq!(
+            next_nav_stop(&stops, Some((1, None)), -1),
+            Some((0, Some(1)))
+        );
+        // Clamped at both ends, no wrap.
+        assert_eq!(
+            next_nav_stop(&stops, Some((2, Some(2))), 1),
+            Some((2, Some(2)))
+        );
+        assert_eq!(
+            next_nav_stop(&stops, Some((0, Some(0))), -1),
+            Some((0, Some(0)))
+        );
+        // Empty and stale-current handling.
+        assert_eq!(next_nav_stop(&[], None, 1), None);
+        assert_eq!(
+            next_nav_stop(&stops, Some((1, Some(3))), 1),
+            Some((2, Some(0)))
+        );
+        assert_eq!(
+            next_nav_stop(&stops, Some((1, Some(3))), -1),
+            Some((1, None))
+        );
     }
 
     #[test]

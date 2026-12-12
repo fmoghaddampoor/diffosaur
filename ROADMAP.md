@@ -9,12 +9,13 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Vista unificata e side-by-side, toggle ben visibile
 - [x] Tema stile GitHub Primer (light/dark), toolbar organizzata a gruppi, barra riepilogo "N changed files +X -Y", menu Diff settings, Expand/Collapse all, Jump to file, header file con chevron e menu "..."
 - [x] Tooltip su ogni pulsante/controllo (con scorciatoie; disabilitati spiegati)
+- [x] Provider (Local/GitHub/GitLab/Azure DevOps) in un unico dropdown con icona in alto a destra; nessuna riga di pulsanti provider separata
 - [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine dai nomi branch); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
 - [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
 - [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche); dropdown con icona "All files / Single file" accanto alla barra di ricerca per tutte le modifiche insieme (ricerca disabilitata in All files), nessun duplicato nella sidebar
 - [x] Filtro testuale per percorso file
-- [x] Navigazione file precedente/successivo (pulsanti, frecce, j/k), file selezionato evidenziato
+- [x] Navigazione Prev/Next per diff (hunk): pulsanti Prev a sinistra e Next a destra sopra i pannelli, frecce, j/k; finiti gli hunk passa al file successivo/precedente, scroll e highlight dell'hunk corrente
 - [x] Occhio "Viewed" per file, collasso/de-enfasi, progresso "n/m files viewed", nascondi/mostra viewed
 - [x] Diff di esempio incorporato all'avvio
 
@@ -43,7 +44,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Diff enormi fluidi: righe virtualizzate (`show_viewport`, offset cache, ricerca binaria), lista file virtualizzata (`show_rows`, 10.000 file), statistiche/ricerca/filtro in cache, coppie e controparti pre-risolte; test di stress 2×50.000 righe e 10.000 file. Viste speciali solo per pochi file (whole-file virtualizzato con `show_rows`)
 - [x] Icona su ogni pulsante/dropdown/menu + tooltip; niente testi di aiuto nell'UI; nomi branch in un solo posto (intestazioni pannelli side-by-side, etichetta singola in unified)
 - [~] Apri in VS Code: `code -g path:line` in locale desktop; link github.dev per GitHub; altri provider non supportati
-- [x] Scorciatoie tastiera: j/k/frecce file, u/s vista, t tema, Ctrl+F ricerca
+- [x] Scorciatoie tastiera: j/k/frecce hunk/file, u/s vista, t tema, Ctrl+F ricerca
 - [x] Stato "viewed" persistente (file locale desktop / localStorage web; mai token)
 
 ## Fase 5 — Integrazione AI tool

@@ -63,7 +63,7 @@ Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
 
 ## Confrontare due branch
 
-Selettore provider in alto: **Local / GitHub / GitLab / Azure DevOps**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
+Dropdown provider in alto a destra (icona + nome): **Local / GitHub / GitLab / Azure DevOps**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
 quando entrambi i branch sono presenti; in vista side-by-side sta al
 centro, tra i due pannelli) scambia base e head e ri-esegue il
 confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, che non hanno branch).
@@ -118,8 +118,11 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   collasso, statistiche +/-, occhio Viewed e menu "..." (copia path,
   apri in VS Code, whole file, mark viewed). È un viewer: niente
   funzioni social GitHub (approve/review/merge).
-- **Barra superiore organizzata** come GitHub "Files changed": titolo e
-  tab Diff/Commits, provider e controlli branch raggruppati, poi barra
+- **Barra superiore organizzata** come GitHub "Files changed": titolo,
+  tab Diff/Commits e navigazione file a sinistra; icona tema e
+  **dropdown provider** (Local/GitHub/GitLab/Azure DevOps, ognuno con
+  icona e tooltip) allineati a destra; sotto, i campi del provider
+  scelto, poi barra
   impostazioni diff con riepilogo "N changed files with +X additions
   and -Y deletions", dropdown Unified/Side-by-side, menu **Diff
   settings** (hide whitespace, righe di contesto, vista), **Expand
@@ -141,8 +144,11 @@ d'ambiente `DIFFOSAUR_TOKEN`.
 - **Tema chiaro/scuro** con pulsante icona sole/luna in toolbar
   (scorciatoia `t`).
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
-  campo **Jump to file**, click per un singolo file o tutti, navigazione Prev/Next
-  (pulsanti, frecce, `j`/`k`), file selezionato evidenziato.
+  campo **Jump to file**, click per un singolo file o tutti. Pulsanti
+  **Prev** (a sinistra) e **Next** (a destra) sopra i pannelli: ogni
+  pressione salta al diff (hunk) successivo/precedente nel file,
+  scorrendo la vista, e finiti gli hunk passa al file
+  successivo/precedente (frecce, `j`/`k`); hunk corrente evidenziato.
 - **Selezione file**: il dropdown con icona **All files / Single file**
   accanto alla barra di ricerca sceglie la modalità: **All files** mostra
   tutti i file insieme nello stesso diff e disabilita la ricerca (campo
@@ -202,7 +208,7 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   in vista unificata un'unica etichetta compatta in toolbar.
 - **Apri in VS Code**: desktop locale `code -g path:line`; GitHub apre
   il link `github.dev` corrispondente.
-- **Scorciatoie**: `j`/`k`/frecce file precedente/successivo, `u` vista
+- **Scorciatoie**: `j`/`k`/frecce diff (hunk) successivo/precedente, poi file, `u` vista
   unificata, `s` side-by-side, `t` tema, Ctrl+F ricerca.
 
 ## Chiamarlo da Claude Code, Codex, Antigravity, Orca
