@@ -63,7 +63,7 @@ Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
 
 ## Confrontare due branch
 
-Dropdown provider in alto a destra (icona + nome): **Local / GitHub / GitLab / Azure DevOps**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
+Dropdown provider in alto a destra (icona + nome): **Local / GitHub / GitLab / Azure DevOps**. I campi sotto hanno solo icona, placeholder e tooltip (niente etichette "Repo:"/"Base:"/"Head:"). Il pulsante **Swap** (icona ⇄ tra i campi base e head, attivo solo
 quando entrambi i branch sono presenti; in vista side-by-side sta al
 centro, tra i due pannelli) scambia base e head e ri-esegue il
 confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, che non hanno branch).
@@ -132,7 +132,7 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   disabilitati (es. Swap senza entrambi i branch) spiegano perché.
 - **Pannelli ridimensionabili**: trascina il divisore tra i pannelli
   side-by-side (20%-80%, doppio click per 50/50; lo Swap resta centrato
-  sul divisore, con margine dai nomi branch) e il bordo della lista
+  sul divisore, con margine ai lati) e il bordo della lista
   file; la lista file si può anche collassare/espandere con « / ».
   Rapporto split, larghezza e stato collassato della sidebar sono
   persistenti (file locale / localStorage; mai token).
@@ -203,9 +203,11 @@ d'ambiente `DIFFOSAUR_TOKEN`.
 - **Icone e tooltip**: ogni pulsante, dropdown e menu ha un'icona
   disegnata in GPU (stile Octicons) e un tooltip che spiega cosa fa;
   nell'interfaccia non ci sono testi di aiuto, solo etichette
-  funzionali. I nomi dei branch compaiono in un solo posto: sulle
-  intestazioni dei due pannelli side-by-side (con Swap al centro);
-  in vista unificata un'unica etichetta compatta in toolbar.
+  funzionali. I nomi dei branch non sono ripetuti sopra i pannelli né
+  in toolbar: in side-by-side ogni pannello mostra il proprio branch
+  dentro la sua intestazione (icona branch + nome, Swap centrato tra
+  i pannelli nella striscia sopra, con Prev a sinistra e Next a
+  destra); in vista unificata li mostrano solo i campi di input.
 - **Apri in VS Code**: desktop locale `code -g path:line`; GitHub apre
   il link `github.dev` corrispondente.
 - **Scorciatoie**: `j`/`k`/frecce diff (hunk) successivo/precedente, poi file, `u` vista

@@ -10,7 +10,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Tema stile GitHub Primer (light/dark), toolbar organizzata a gruppi, barra riepilogo "N changed files +X -Y", menu Diff settings, Expand/Collapse all, Jump to file, header file con chevron e menu "..."
 - [x] Tooltip su ogni pulsante/controllo (con scorciatoie; disabilitati spiegati)
 - [x] Provider (Local/GitHub/GitLab/Azure DevOps) in un unico dropdown con icona in alto a destra; nessuna riga di pulsanti provider separata
-- [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine dai nomi branch); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
+- [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine ai lati; nomi branch dentro l'intestazione di ciascun pannello, non sopra); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
 - [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
 - [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche); dropdown con icona "All files / Single file" accanto alla barra di ricerca per tutte le modifiche insieme (ricerca disabilitata in All files), nessun duplicato nella sidebar
@@ -42,7 +42,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 ## Fase 4 — Power
 - [x] Drag & drop: file `.patch`/`.diff`, immagini, cartella repo (desktop); overlay durante il trascinamento
 - [x] Diff enormi fluidi: righe virtualizzate (`show_viewport`, offset cache, ricerca binaria), lista file virtualizzata (`show_rows`, 10.000 file), statistiche/ricerca/filtro in cache, coppie e controparti pre-risolte; test di stress 2×50.000 righe e 10.000 file. Viste speciali solo per pochi file (whole-file virtualizzato con `show_rows`)
-- [x] Icona su ogni pulsante/dropdown/menu + tooltip; niente testi di aiuto nell'UI; nomi branch in un solo posto (intestazioni pannelli side-by-side, etichetta singola in unified)
+- [x] Icona su ogni pulsante/dropdown/menu + tooltip; niente testi di aiuto nell'UI; niente etichette Repo/Base/Head sui campi (icona+placeholder+tooltip); nomi branch dentro ciascun pannello side-by-side, mai ripetuti sopra i pannelli o in toolbar
 - [~] Apri in VS Code: `code -g path:line` in locale desktop; link github.dev per GitHub; altri provider non supportati
 - [x] Scorciatoie tastiera: j/k/frecce hunk/file, u/s vista, t tema, Ctrl+F ricerca
 - [x] Stato "viewed" persistente (file locale desktop / localStorage web; mai token)

@@ -1673,13 +1673,9 @@ impl DiffViewerApp {
                 ui.spinner();
                 ui.label("Loading\u{2026}");
             }
-            // Branch names live in ONE place: the side-by-side panel
-            // headers (with center swap). The loaded-comparison title
-            // is only shown in unified view, where there are no two
-            // panels, so names never appear twice.
-            if !self.title.is_empty() && self.view_mode == ViewMode::Unified {
-                ui.colored_label(palette.muted, &self.title);
-            }
+            // No repo/branch name is repeated here: the input fields
+            // below already show them, and in side-by-side each panel
+            // shows its branch inside its own header.
             // Right-aligned group. In right-to-left layout the first
             // widget added is the rightmost: provider dropdown at the
             // far right edge, its icon just left of it, then the theme
@@ -1724,14 +1720,14 @@ impl DiffViewerApp {
         match self.mode {
             SourceMode::Local => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Repo:");
+                    icon_label(ui, &palette, Icon::Folder);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.repo_path)
                             .desired_width(260.0)
                             .hint_text("/path/to/repo"),
                     ).on_hover_text("Path to the local git repository (desktop only; in the browser use GitHub/GitLab/Azure, or drag & drop a .patch file). Refs can be local or remote-tracking branches, e.g. main vs origin/feature");
-                    ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0)).on_hover_text("Base branch/ref (the \u{201c}before\u{201d} side), e.g. main or origin/main");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0).hint_text("base branch")).on_hover_text("Base branch/ref (the \u{201c}before\u{201d} side), e.g. main or origin/main");
                     if swap_button(ui, self.swap_available(), &palette)
                         .on_hover_text(if self.swap_available() {
                             "Swap base and head, then compare again"
@@ -1742,8 +1738,8 @@ impl DiffViewerApp {
                     {
                         self.swap_base_head(&ctx);
                     }
-                    ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(180.0)).on_hover_text("Head branch/ref (the \u{201c}after\u{201d} side), e.g. feature or origin/feature");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(180.0).hint_text("head branch")).on_hover_text("Head branch/ref (the \u{201c}after\u{201d} side), e.g. feature or origin/feature");
                     icon_label(ui, &palette, Icon::Cloud);
                     ui.checkbox(&mut self.fetch_first, "git fetch first")
                         .on_hover_text("Run git fetch before comparing, so remote-tracking branches are up to date");
@@ -1757,16 +1753,20 @@ impl DiffViewerApp {
             }
             SourceMode::GitHub => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Owner/repo:");
+                    icon_label(ui, &palette, Icon::Globe);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gh_owner_repo)
                             .desired_width(220.0)
                             .hint_text("owner/repo"),
                     )
                     .on_hover_text("GitHub repository as owner/repo");
-                    ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gh_base).desired_width(180.0))
-                        .on_hover_text("Base branch on GitHub (the \u{201c}before\u{201d} side)");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gh_base)
+                            .desired_width(180.0)
+                            .hint_text("base branch"),
+                    )
+                    .on_hover_text("Base branch on GitHub (the \u{201c}before\u{201d} side)");
                     if swap_button(ui, self.swap_available(), &palette)
                         .on_hover_text(if self.swap_available() {
                             "Swap base and head, then compare again"
@@ -1777,9 +1777,13 @@ impl DiffViewerApp {
                     {
                         self.swap_base_head(&ctx);
                     }
-                    ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gh_head).desired_width(180.0))
-                        .on_hover_text("Head branch on GitHub (the \u{201c}after\u{201d} side)");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gh_head)
+                            .desired_width(180.0)
+                            .hint_text("head branch"),
+                    )
+                    .on_hover_text("Head branch on GitHub (the \u{201c}after\u{201d} side)");
                     if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the GitHub base and head branches")
                         .clicked()
@@ -1788,7 +1792,7 @@ impl DiffViewerApp {
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Token (optional, private repos):");
+                    icon_label(ui, &palette, Icon::Key);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gh_token)
                             .password(true)
@@ -1799,14 +1803,14 @@ impl DiffViewerApp {
             }
             SourceMode::GitLab => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Instance:");
+                    icon_label(ui, &palette, Icon::Globe);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gl_instance)
                             .desired_width(200.0)
                             .hint_text("https://gitlab.com"),
                     )
                     .on_hover_text("GitLab instance URL (change for self-hosted GitLab)");
-                    ui.label("Project:");
+                    icon_label(ui, &palette, Icon::Files);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gl_project)
                             .desired_width(200.0)
@@ -1815,9 +1819,13 @@ impl DiffViewerApp {
                     .on_hover_text("GitLab project path, e.g. group/project");
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gl_base).desired_width(180.0))
-                        .on_hover_text("Base branch on GitLab (the \u{201c}before\u{201d} side)");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gl_base)
+                            .desired_width(180.0)
+                            .hint_text("base branch"),
+                    )
+                    .on_hover_text("Base branch on GitLab (the \u{201c}before\u{201d} side)");
                     if swap_button(ui, self.swap_available(), &palette)
                         .on_hover_text(if self.swap_available() {
                             "Swap base and head, then compare again"
@@ -1828,16 +1836,20 @@ impl DiffViewerApp {
                     {
                         self.swap_base_head(&ctx);
                     }
-                    ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gl_head).desired_width(180.0))
-                        .on_hover_text("Head branch on GitLab (the \u{201c}after\u{201d} side)");
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.gl_head)
+                            .desired_width(180.0)
+                            .hint_text("head branch"),
+                    )
+                    .on_hover_text("Head branch on GitLab (the \u{201c}after\u{201d} side)");
                     if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the GitLab base and head branches")
                         .clicked()
                     {
                         self.run_gitlab_compare(&ctx);
                     }
-                    ui.label("Token (optional):");
+                    icon_label(ui, &palette, Icon::Key);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gl_token)
                             .password(true)
@@ -1851,22 +1863,36 @@ impl DiffViewerApp {
             }
             SourceMode::Azure => {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Organization:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_org).desired_width(140.0))
-                        .on_hover_text("Azure DevOps organization name");
-                    ui.label("Project:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_project).desired_width(140.0))
-                        .on_hover_text("Azure DevOps project name");
-                    ui.label("Repository:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_repo).desired_width(140.0))
-                        .on_hover_text("Azure DevOps repository name");
+                    icon_label(ui, &palette, Icon::Cloud);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_org)
+                            .desired_width(140.0)
+                            .hint_text("organization"),
+                    )
+                    .on_hover_text("Azure DevOps organization name");
+                    icon_label(ui, &palette, Icon::Files);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_project)
+                            .desired_width(140.0)
+                            .hint_text("project"),
+                    )
+                    .on_hover_text("Azure DevOps project name");
+                    icon_label(ui, &palette, Icon::Folder);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_repo)
+                            .desired_width(140.0)
+                            .hint_text("repository"),
+                    )
+                    .on_hover_text("Azure DevOps repository name");
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_base).desired_width(180.0))
-                        .on_hover_text(
-                            "Base branch in Azure DevOps (the \u{201c}before\u{201d} side)",
-                        );
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_base)
+                            .desired_width(180.0)
+                            .hint_text("base branch"),
+                    )
+                    .on_hover_text("Base branch in Azure DevOps (the \u{201c}before\u{201d} side)");
                     if swap_button(ui, self.swap_available(), &palette)
                         .on_hover_text(if self.swap_available() {
                             "Swap base and head, then compare again"
@@ -1877,18 +1903,20 @@ impl DiffViewerApp {
                     {
                         self.swap_base_head(&ctx);
                     }
-                    ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_head).desired_width(180.0))
-                        .on_hover_text(
-                            "Head branch in Azure DevOps (the \u{201c}after\u{201d} side)",
-                        );
+                    icon_label(ui, &palette, Icon::Branch);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.az_head)
+                            .desired_width(180.0)
+                            .hint_text("head branch"),
+                    )
+                    .on_hover_text("Head branch in Azure DevOps (the \u{201c}after\u{201d} side)");
                     if icon_button(ui, &palette, Icon::Play, "Compare", false)
                         .on_hover_text("Compare the Azure DevOps base and head branches")
                         .clicked()
                     {
                         self.run_azure_compare(&ctx);
                     }
-                    ui.label("PAT (optional):");
+                    icon_label(ui, &palette, Icon::Key);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.az_pat)
                             .password(true)
@@ -2377,8 +2405,9 @@ impl DiffViewerApp {
         }
         // Header strip above the diff panel(s): Prev file at the far
         // left (before the diff), Next file at the far right (after
-        // the diff); in side-by-side with a loaded comparison the
-        // branch names and center swap sit between them.
+        // the diff), swap centered between the panels. Branch names
+        // are NOT repeated in this strip: each side-by-side panel
+        // shows its branch inside its own header, below the strip.
         {
             let branches = if self.view_mode == ViewMode::Split {
                 self.loaded_branches()
@@ -2387,7 +2416,7 @@ impl DiffViewerApp {
             };
             let ctx = ui.ctx().clone();
             let (swap_clicked, nav_delta) =
-                panel_header_ui(ui, branches.as_ref(), &palette, self.split_ratio);
+                panel_header_ui(ui, branches.is_some(), &palette, self.split_ratio);
             if swap_clicked {
                 self.swap_loaded_branches(&ctx);
                 return;
@@ -2395,6 +2424,9 @@ impl DiffViewerApp {
             if nav_delta != 0 {
                 self.step_diff(nav_delta);
                 return;
+            }
+            if let Some((base, head)) = &branches {
+                panel_branch_headers_ui(ui, base, head, &palette, self.split_ratio);
             }
             ui.add_space(6.0);
         }
@@ -3861,6 +3893,8 @@ enum Icon {
     Cloud,
     Dots,
     EyeOff,
+    Branch,
+    Key,
 }
 
 fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -4054,6 +4088,33 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_stroke(c, 5.5, st);
             painter.line_segment([Pos2::new(l, b), Pos2::new(r, t)], st);
         }
+        Icon::Branch => {
+            // Git branch: trunk with two commits, fork to a third.
+            painter.line_segment(
+                [Pos2::new(l + 2.0, t + 2.0), Pos2::new(l + 2.0, b - 2.0)],
+                st,
+            );
+            painter.line_segment([Pos2::new(l + 2.0, c.y), Pos2::new(r - 2.0, c.y - 3.0)], st);
+            painter.line_segment(
+                [Pos2::new(r - 2.0, c.y - 3.0), Pos2::new(r - 2.0, t + 2.0)],
+                st,
+            );
+            for pos in [
+                Pos2::new(l + 2.0, t + 2.0),
+                Pos2::new(l + 2.0, b - 2.0),
+                Pos2::new(r - 2.0, t + 2.0),
+            ] {
+                painter.circle_filled(pos, 2.0, color);
+            }
+        }
+        Icon::Key => {
+            painter.circle_stroke(Pos2::new(c.x - 2.5, c.y - 2.5), 3.5, st);
+            painter.line_segment(
+                [Pos2::new(c.x, c.y), Pos2::new(r, b)],
+                Stroke::new(2.0, color),
+            );
+            painter.line_segment([Pos2::new(r - 3.0, b), Pos2::new(r - 3.0, b - 3.0)], st);
+        }
     }
 }
 
@@ -4188,22 +4249,19 @@ fn nav_button_width(ui: &egui::Ui, label: &str) -> f32 {
 
 /// Header strip above the diff panel(s). Prev file sits at the far
 /// LEFT of the strip (before the diff), Next file at the far RIGHT
-/// (after the diff). With a loaded side-by-side comparison
-/// (`branches` present), the base/head branch labels and the swap
-/// button centered between the two panels sit between them.
-/// Returns (swap_clicked, nav_delta).
+/// (after the diff). With a loaded side-by-side comparison the swap
+/// button sits centered between the two panels (on the divider),
+/// with clear margin on both sides. Branch names are not shown in
+/// this strip: each panel shows its branch inside its own header
+/// (see `panel_branch_headers_ui`). Returns (swap_clicked, nav_delta).
 fn panel_header_ui(
     ui: &mut egui::Ui,
-    branches: Option<&(String, String)>,
+    has_branches: bool,
     palette: &Palette,
     split_ratio: f32,
 ) -> (bool, isize) {
-    // Clear breathing room between the swap button and the branch
-    // names on both sides, so neither label crowds the button.
-    const LABEL_GAP: f32 = 18.0;
     const SWAP_W: f32 = 36.0;
     const EDGE: f32 = 10.0;
-    const NAV_GAP: f32 = 12.0;
     let mut swap_clicked = false;
     let mut nav_delta = 0;
     egui::Frame::new()
@@ -4215,7 +4273,6 @@ fn panel_header_ui(
         .show(ui, |ui| {
             let total = ui.available_width();
             let prev_w = nav_button_width(ui, "Prev file");
-            let next_w = nav_button_width(ui, "Next file");
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // Prev: far left, before the diff.
@@ -4226,28 +4283,12 @@ fn panel_header_ui(
                 {
                     nav_delta = -1;
                 }
-                if let Some((base, head)) = branches {
-                    // Swap button centered exactly on the panel divider;
-                    // branch labels truncate between Prev/Next and swap.
+                if has_branches {
+                    // Swap centered exactly on the panel divider, with
+                    // breathing room on both sides.
                     let divider = total * split_ratio.clamp(0.2, 0.8);
-                    let left_w =
-                        (divider - SWAP_W / 2.0 - LABEL_GAP - EDGE - prev_w - NAV_GAP).max(40.0);
-                    let right_w =
-                        (total - divider - SWAP_W / 2.0 - LABEL_GAP - NAV_GAP - next_w - EDGE)
-                            .max(40.0);
-                    ui.add_space(NAV_GAP);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(left_w, 28.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(format!("Base: {base}")).strong())
-                                    .truncate(),
-                            )
-                            .on_hover_text(format!("Base branch: {base}"));
-                        },
-                    );
-                    ui.add_space(LABEL_GAP);
+                    let spacer = (divider - SWAP_W / 2.0 - EDGE - prev_w).max(18.0);
+                    ui.add_space(spacer);
                     if swap_button(ui, true, palette)
                         .on_hover_text(
                             "Swap base and head (only shown when both branches are loaded)",
@@ -4256,18 +4297,6 @@ fn panel_header_ui(
                     {
                         swap_clicked = true;
                     }
-                    ui.add_space(LABEL_GAP);
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(right_w, 28.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(format!("Head: {head}")).strong())
-                                    .truncate(),
-                            )
-                            .on_hover_text(format!("Head branch: {head}"));
-                        },
-                    );
                 }
                 // Next: far right, after the diff.
                 let remaining = ui.available_width();
@@ -4287,6 +4316,73 @@ fn panel_header_ui(
             });
         });
     (swap_clicked, nav_delta)
+}
+
+/// Branch name inside each side-by-side panel, at the top of the
+/// panel frame: left panel shows the base branch, right panel the
+/// head branch (branch icon + name, truncated, full name in the
+/// tooltip). Widths follow the draggable split ratio so each header
+/// sits over its own panel.
+fn panel_branch_headers_ui(
+    ui: &mut egui::Ui,
+    base: &str,
+    head: &str,
+    palette: &Palette,
+    split_ratio: f32,
+) {
+    let total = ui.available_width();
+    let divider = total * split_ratio.clamp(0.2, 0.8);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(total, 32.0), Sense::hover());
+    let panels = [
+        (
+            Rect::from_min_max(rect.min, Pos2::new(rect.min.x + divider - 1.0, rect.max.y)),
+            base,
+            "Base branch",
+        ),
+        (
+            Rect::from_min_max(Pos2::new(rect.min.x + divider + 1.0, rect.min.y), rect.max),
+            head,
+            "Head branch",
+        ),
+    ];
+    for (i, (panel, branch, role)) in panels.into_iter().enumerate() {
+        let response = ui.interact(
+            panel,
+            ui.scope_id().with(("panel_branch", i)),
+            Sense::hover(),
+        );
+        response.on_hover_text(format!("{role}: {branch}"));
+        let painter = ui.painter_at(panel);
+        painter.rect(
+            panel,
+            0.0,
+            palette.panel_bg,
+            Stroke::new(1.0, palette.border),
+            egui::StrokeKind::Inside,
+        );
+        draw_icon(
+            &painter,
+            Rect::from_center_size(
+                Pos2::new(panel.min.x + 18.0, panel.center().y),
+                Vec2::splat(16.0),
+            ),
+            Icon::Branch,
+            palette.muted,
+        );
+        // Clip so a long branch name truncates inside its own panel
+        // instead of spilling across the divider.
+        let text_rect = Rect::from_min_max(
+            Pos2::new(panel.min.x + 32.0, panel.min.y),
+            Pos2::new(panel.max.x - 10.0, panel.max.y),
+        );
+        painter.with_clip_rect(text_rect).text(
+            Pos2::new(text_rect.min.x, panel.center().y),
+            egui::Align2::LEFT_CENTER,
+            branch,
+            FontId::proportional(14.0),
+            palette.text,
+        );
+    }
 }
 fn theme_toggle_button(ui: &mut egui::Ui, dark: bool, palette: &Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
