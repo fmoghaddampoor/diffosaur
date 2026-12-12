@@ -110,12 +110,17 @@ d'ambiente `DIFFOSAUR_TOKEN`.
 
 ## Funzioni principali
 
-- **Vista unificata / side-by-side** con toggle in evidenza; numeri di
+- **Vista unificata / side-by-side** da un dropdown in toolbar
+  (scorciatoie `u`/`s`); numeri di
   riga vecchi/nuovi, righe verdi/rosse stile GitHub.
-- **Tema chiaro/scuro**.
+- **Tema chiaro/scuro** con pulsante icona sole/luna in toolbar
+  (scorciatoia `t`).
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
   click per un singolo file o tutti, navigazione Prev/Next
   (pulsanti, frecce, `j`/`k`), file selezionato evidenziato.
+- **Selezione file**: clicca un file nella lista per vedere solo le sue
+  modifiche; il pulsante **"All files"** in cima alla lista (evidenziato
+  quando attivo) mostra tutte le modifiche insieme.
 - **Occhio "Viewed"** disegnato in GPU: marca i file visti, li collassa
   e de-enfatizza, mostra il progresso `n/m files viewed`, opzione per
   nasconderli. Lo stato è persistente (file locale sul desktop,

@@ -9,7 +9,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Vista unificata e side-by-side, toggle ben visibile
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
 - [x] Swap base/head con un click (ri-esegue il confronto; per paste/sample scambia i campi)
-- [x] Lista file con statistiche +/-, click per singolo file o tutti i file
+- [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche) o pulsante esplicito "All files" in cima alla lista per tutte le modifiche insieme, selezione attiva evidenziata
 - [x] Filtro testuale per percorso file
 - [x] Navigazione file precedente/successivo (pulsanti, frecce, j/k), file selezionato evidenziato
 - [x] Occhio "Viewed" per file, collasso/de-enfasi, progresso "n/m files viewed", nascondi/mostra viewed

@@ -1423,20 +1423,21 @@ impl DiffViewerApp {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Diffosaur");
             ui.separator();
-            // Prominent unified / side-by-side toggle.
+            // View mode dropdown (u / s shortcuts stay in sync: the
+            // ComboBox label is derived from self.view_mode every frame).
             ui.strong("View:");
-            if ui
-                .selectable_label(self.view_mode == ViewMode::Unified, "Unified")
-                .clicked()
-            {
-                self.view_mode = ViewMode::Unified;
-            }
-            if ui
-                .selectable_label(self.view_mode == ViewMode::Split, "Side-by-side")
-                .clicked()
-            {
-                self.view_mode = ViewMode::Split;
-            }
+            egui::ComboBox::from_id_salt("view_mode")
+                .selected_text(match self.view_mode {
+                    ViewMode::Unified => "Unified",
+                    ViewMode::Split => "Side-by-side",
+                })
+                .width(140.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.view_mode, ViewMode::Unified, "Unified");
+                    ui.selectable_value(&mut self.view_mode, ViewMode::Split, "Side-by-side");
+                })
+                .response
+                .on_hover_text("Diff view mode (u = Unified, s = Side-by-side)");
             ui.separator();
             if ui
                 .selectable_label(self.tab == MainTab::Diff, "Diff")
@@ -1469,14 +1470,15 @@ impl DiffViewerApp {
                 self.step_file(1);
             }
             ui.separator();
-            let theme_label = if self.dark {
-                "Light theme"
-            } else {
-                "Dark theme"
-            };
-            if ui
-                .button(theme_label)
-                .on_hover_text("Toggle theme (t)")
+            // Icon-only theme toggle: sun in dark mode (tap for light),
+            // moon in light mode (tap for dark). Painter-drawn, so it
+            // renders identically on desktop and wasm.
+            if theme_toggle_button(ui, self.dark, &palette)
+                .on_hover_text(if self.dark {
+                    "Switch to light theme (t)"
+                } else {
+                    "Switch to dark theme (t)"
+                })
                 .clicked()
             {
                 self.dark = !self.dark;
@@ -1530,11 +1532,11 @@ impl DiffViewerApp {
                     ui.label("Repo:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.repo_path)
-                            .desired_width(240.0)
+                            .desired_width(260.0)
                             .hint_text("/path/to/repo"),
                     );
                     ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(140.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0));
                     if ui
                         .button("Swap")
                         .on_hover_text("Swap base and head")
@@ -1543,7 +1545,7 @@ impl DiffViewerApp {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(160.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.local_head).desired_width(180.0));
                     ui.checkbox(&mut self.fetch_first, "git fetch first");
                     if ui.button("Compare").clicked() {
                         self.run_local_compare();
@@ -1566,16 +1568,16 @@ impl DiffViewerApp {
                     ui.label("Owner/repo:");
                     ui.add(
                         egui::TextEdit::singleline(&mut self.gh_owner_repo)
-                            .desired_width(200.0)
+                            .desired_width(220.0)
                             .hint_text("owner/repo"),
                     );
                     ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gh_base).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.gh_base).desired_width(180.0));
                     if ui.button("Swap").clicked() {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gh_head).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.gh_head).desired_width(180.0));
                     if ui.button("Compare").clicked() {
                         self.run_github_compare(&ctx);
                     }
@@ -1608,12 +1610,12 @@ impl DiffViewerApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gl_base).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.gl_base).desired_width(180.0));
                     if ui.button("Swap").clicked() {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.gl_head).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.gl_head).desired_width(180.0));
                     if ui.button("Compare").clicked() {
                         self.run_gitlab_compare(&ctx);
                     }
@@ -1637,12 +1639,12 @@ impl DiffViewerApp {
                 });
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Base:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_base).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.az_base).desired_width(180.0));
                     if ui.button("Swap").clicked() {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
-                    ui.add(egui::TextEdit::singleline(&mut self.az_head).desired_width(130.0));
+                    ui.add(egui::TextEdit::singleline(&mut self.az_head).desired_width(180.0));
                     if ui.button("Compare").clicked() {
                         self.run_azure_compare(&ctx);
                     }
@@ -1724,8 +1726,8 @@ impl DiffViewerApp {
         if let Some(error) = self.error.clone() {
             egui::Frame::new()
                 .fill(palette.error_bg)
-                .inner_margin(6)
-                .corner_radius(4)
+                .inner_margin(Margin::symmetric(10, 8))
+                .corner_radius(6)
                 .show(ui, |ui| {
                     ui.colored_label(palette.error_fg, error);
                 });
@@ -1751,12 +1753,26 @@ impl DiffViewerApp {
                     .text(format!("{viewed_count}/{total} files viewed")),
             );
         }
+        // Explicit "see everything together" entry: highlighted while active.
+        // Clicking a file below switches to showing only that file's changes.
+        let total_adds: usize = self.diff.files.iter().map(|f| f.additions()).sum();
+        let total_dels: usize = self.diff.files.iter().map(|f| f.deletions()).sum();
+        let all_label = format!("All files ({total})    +{total_adds}  -{total_dels}");
         if ui
-            .selectable_label(self.selected.is_none(), "All files")
+            .add_sized(
+                [ui.available_width(), 32.0],
+                egui::Button::selectable(
+                    self.selected.is_none(),
+                    RichText::new(all_label).strong(),
+                ),
+            )
+            .on_hover_text("Show every file's changes together")
             .clicked()
         {
             self.selected = None;
+            self.tab = MainTab::Diff;
         }
+        ui.colored_label(palette.muted, "Click a file to see only its changes.");
         ui.separator();
         // Snapshot row data so we can mutate review state while drawing.
         let rows: Vec<(usize, String, usize, usize, FileStatus)> = self
@@ -1779,6 +1795,7 @@ impl DiffViewerApp {
                 for (idx, path, adds, dels, status) in rows {
                     let viewed = self.viewed.get(idx).copied().unwrap_or(false);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
                         if eye_button(ui, viewed, &palette)
                             .on_hover_text(if viewed {
                                 "Viewed — click to mark unviewed"
@@ -1798,13 +1815,24 @@ impl DiffViewerApp {
                             FileStatus::Renamed => "R",
                             FileStatus::Modified => "M",
                         };
-                        ui.colored_label(palette.muted, letter);
+                        ui.add_sized(
+                            [14.0, 28.0],
+                            egui::Label::new(RichText::new(letter).color(palette.muted)),
+                        );
                         let mut text = RichText::new(&path);
                         if viewed {
                             text = text.color(palette.muted).strikethrough();
                         }
+                        // Reserve room for the +/- stats; long paths truncate
+                        // (full path on hover) instead of crowding the row.
+                        let path_width = (ui.available_width() - 76.0).max(60.0);
                         if ui
-                            .selectable_label(self.selected == Some(idx), text)
+                            .add_sized(
+                                [path_width, 28.0],
+                                egui::Button::selectable(self.selected == Some(idx), text)
+                                    .truncate(),
+                            )
+                            .on_hover_text(&path)
                             .clicked()
                         {
                             self.selected = Some(idx);
@@ -2153,7 +2181,7 @@ impl DiffViewerApp {
         egui::Frame::new()
             .fill(palette.panel_bg)
             .stroke(Stroke::new(1.0, palette.border))
-            .inner_margin(Margin::symmetric(6, 3))
+            .inner_margin(Margin::symmetric(10, 6))
             .show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let viewed = self.viewed.get(idx).copied().unwrap_or(false);
@@ -2944,7 +2972,7 @@ impl eframe::App for DiffViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.last_ctx = Some(ctx.clone());
-        ctx.set_visuals(self.palette().visuals());
+        self.palette().apply(&ctx);
         self.poll_messages(&ctx);
         self.handle_dropped_files(&ctx);
         self.handle_launch_config(&ctx);
@@ -2972,18 +3000,36 @@ impl eframe::App for DiffViewerApp {
             }
         }
 
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            self.toolbar_ui(ui);
-        });
+        let palette = self.palette();
+        egui::Panel::top("toolbar")
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel_bg)
+                    .inner_margin(Margin::symmetric(12, 10)),
+            )
+            .show(ui, |ui| {
+                self.toolbar_ui(ui);
+            });
         egui::Panel::left("files")
             .default_size(300.0)
-            .size_range(180.0..=520.0)
+            .size_range(200.0..=520.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel_bg)
+                    .inner_margin(Margin::symmetric(12, 10)),
+            )
             .show(ui, |ui| {
                 self.sidebar_ui(ui);
             });
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.central_ui(ui);
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.bg)
+                    .inner_margin(Margin::symmetric(12, 8)),
+            )
+            .show(ui, |ui| {
+                self.central_ui(ui);
+            });
 
         // Drag & drop overlay hint.
         let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
@@ -3015,8 +3061,47 @@ impl eframe::App for DiffViewerApp {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/// Sun/moon theme toggle, drawn with painter shapes (no emoji glyphs, which
+/// egui's default font may not have). 32x32 hit area to match the 28px-tall
+/// toolbar controls, with a hover background like a normal button.
+fn theme_toggle_button(ui: &mut egui::Ui, dark: bool, palette: &Palette) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    if response.hovered() {
+        painter.rect_filled(rect, 6.0, palette.border);
+    }
+    let center = rect.center();
+    if dark {
+        // Sun: filled disc + 8 rays. Tap -> light theme.
+        let color = Color32::from_rgb(240, 198, 74);
+        painter.circle_filled(center, 6.0, color);
+        for i in 0..8 {
+            let angle = std::f32::consts::TAU * i as f32 / 8.0;
+            let dir = Vec2::new(angle.cos(), angle.sin());
+            painter.line_segment(
+                [center + dir * 8.5, center + dir * 12.0],
+                Stroke::new(2.0, color),
+            );
+        }
+    } else {
+        // Moon: crescent from two overlapping discs. Tap -> dark theme.
+        let color = Color32::from_rgb(88, 101, 242);
+        painter.circle_filled(center, 10.0, color);
+        painter.circle_filled(
+            center + Vec2::new(4.5, -3.5),
+            8.5,
+            if response.hovered() {
+                palette.border
+            } else {
+                palette.panel_bg
+            },
+        );
+    }
+    response
+}
+
 fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(24.0, 18.0), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
     let color = if viewed {
         palette.accent
     } else {
@@ -3025,8 +3110,8 @@ fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Respo
     let painter = ui.painter_at(rect);
     let center = rect.center();
     // Eye outline: two arcs approximated with line segments + pupil.
-    let w = 9.0;
-    let h = 5.0;
+    let w = 10.0;
+    let h = 6.0;
     let mut top = Vec::new();
     let mut bottom = Vec::new();
     for i in 0..=12 {

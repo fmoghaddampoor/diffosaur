@@ -1,6 +1,6 @@
 //! GitHub-like light/dark palettes.
 
-use eframe::egui::{Color32, Visuals};
+use eframe::egui::{Color32, Context, Margin, Vec2, Visuals};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -97,5 +97,29 @@ impl Palette {
         v.widgets.active.bg_fill = self.accent;
         v.selection.bg_fill = self.link;
         v
+    }
+}
+
+impl Palette {
+    /// Apply this palette plus Diffosaur's shared spacing to the whole UI.
+    ///
+    /// egui's defaults (button padding 8x2, 20px-tall controls, 4px row
+    /// spacing) made toolbar buttons look cramped and uneven next to text
+    /// fields. These values give every control the same comfortable height
+    /// and breathing room in both themes:
+    /// - buttons/selectable labels: 10x5 padding, at least 28px tall
+    /// - widgets: 8px apart horizontally, 6px between rows
+    /// - windows/menus: 10px / 8px inner margins
+    pub fn apply(&self, ctx: &Context) {
+        ctx.set_visuals(self.visuals());
+        ctx.all_styles_mut(|style| {
+            let spacing = &mut style.spacing;
+            spacing.item_spacing = Vec2::new(8.0, 6.0);
+            spacing.button_padding = Vec2::new(10.0, 5.0);
+            spacing.interact_size = Vec2::new(40.0, 28.0);
+            spacing.window_margin = Margin::same(10);
+            spacing.menu_margin = Margin::same(8);
+            spacing.icon_spacing = 6.0;
+        });
     }
 }
