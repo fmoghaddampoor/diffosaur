@@ -8,7 +8,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Stesso codice per desktop nativo e browser (WebAssembly + trunk)
 - [x] Vista unificata e side-by-side, toggle ben visibile
 - [x] Tema chiaro e scuro (colori stile GitHub), toggle
-- [x] Swap base/head con un click (ri-esegue il confronto; per paste/sample scambia i campi)
+- [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
 - [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche) o pulsante esplicito "All files" in cima alla lista per tutte le modifiche insieme, selezione attiva evidenziata
 - [x] Filtro testuale per percorso file
 - [x] Navigazione file precedente/successivo (pulsanti, frecce, j/k), file selezionato evidenziato

@@ -749,6 +749,69 @@ impl DiffViewerApp {
         }
     }
 
+    /// Branches of the comparison currently loaded, if it came from a
+    /// two-branch source (sample/pasted diffs have no branches).
+    fn loaded_branches(&self) -> Option<(String, String)> {
+        let (base, head) = match &self.origin {
+            DiffOrigin::Local { base, head, .. }
+            | DiffOrigin::GitHub { base, head, .. }
+            | DiffOrigin::GitLab { base, head, .. }
+            | DiffOrigin::Azure { base, head, .. } => (base, head),
+            DiffOrigin::Sample | DiffOrigin::Paste => return None,
+        };
+        if base.trim().is_empty() || head.trim().is_empty() {
+            None
+        } else {
+            Some((base.clone(), head.clone()))
+        }
+    }
+
+    /// Whether the current provider's base/head fields are both filled,
+    /// i.e. there are two branches to swap.
+    fn swap_available(&self) -> bool {
+        let (base, head) = match self.mode {
+            SourceMode::Local => (&self.local_base, &self.local_head),
+            SourceMode::GitHub => (&self.gh_base, &self.gh_head),
+            SourceMode::GitLab => (&self.gl_base, &self.gl_head),
+            SourceMode::Azure => (&self.az_base, &self.az_head),
+            SourceMode::Paste => return false,
+        };
+        !base.trim().is_empty() && !head.trim().is_empty()
+    }
+
+    /// Swap the branches of the loaded comparison (center swap button):
+    /// sync the provider fields/mode to what is on screen first, then
+    /// swap and rerun, so edited-but-not-compared fields can't hijack it.
+    fn swap_loaded_branches(&mut self, ctx: &egui::Context) {
+        let Some((base, head)) = self.loaded_branches() else {
+            return;
+        };
+        match &self.origin {
+            DiffOrigin::Local { .. } => {
+                self.mode = SourceMode::Local;
+                self.local_base = base;
+                self.local_head = head;
+            }
+            DiffOrigin::GitHub { .. } => {
+                self.mode = SourceMode::GitHub;
+                self.gh_base = base;
+                self.gh_head = head;
+            }
+            DiffOrigin::GitLab { .. } => {
+                self.mode = SourceMode::GitLab;
+                self.gl_base = base;
+                self.gl_head = head;
+            }
+            DiffOrigin::Azure { .. } => {
+                self.mode = SourceMode::Azure;
+                self.az_base = base;
+                self.az_head = head;
+            }
+            DiffOrigin::Sample | DiffOrigin::Paste => return,
+        }
+        self.swap_base_head(ctx);
+    }
+
     fn swap_base_head(&mut self, ctx: &egui::Context) {
         std::mem::swap(&mut self.local_base, &mut self.local_head);
         std::mem::swap(&mut self.gh_base, &mut self.gh_head);
@@ -1537,8 +1600,7 @@ impl DiffViewerApp {
                     );
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.local_base).desired_width(180.0));
-                    if ui
-                        .button("Swap")
+                    if swap_button(ui, self.swap_available(), &palette)
                         .on_hover_text("Swap base and head")
                         .clicked()
                     {
@@ -1573,7 +1635,10 @@ impl DiffViewerApp {
                     );
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.gh_base).desired_width(180.0));
-                    if ui.button("Swap").clicked() {
+                    if swap_button(ui, self.swap_available(), &palette)
+                        .on_hover_text("Swap base and head")
+                        .clicked()
+                    {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
@@ -1611,7 +1676,10 @@ impl DiffViewerApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.gl_base).desired_width(180.0));
-                    if ui.button("Swap").clicked() {
+                    if swap_button(ui, self.swap_available(), &palette)
+                        .on_hover_text("Swap base and head")
+                        .clicked()
+                    {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
@@ -1640,7 +1708,10 @@ impl DiffViewerApp {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Base:");
                     ui.add(egui::TextEdit::singleline(&mut self.az_base).desired_width(180.0));
-                    if ui.button("Swap").clicked() {
+                    if swap_button(ui, self.swap_available(), &palette)
+                        .on_hover_text("Swap base and head")
+                        .clicked()
+                    {
                         self.swap_base_head(&ctx);
                     }
                     ui.label("Head:");
@@ -1667,9 +1738,6 @@ impl DiffViewerApp {
                             self.commits.clear();
                             self.set_diff(text, "Pasted diff".into(), DiffOrigin::Paste);
                         }
-                    }
-                    if ui.button("Swap base/head fields").clicked() {
-                        self.swap_base_head(&ctx);
                     }
                     ui.colored_label(
                         palette.muted,
@@ -1913,6 +1981,19 @@ impl DiffViewerApp {
                 "No files to show. Load a comparison, clear the filter, or unhide viewed files.",
             );
             return;
+        }
+        // Side-by-side: branch headers for the two panels, with the
+        // swap button centered between them — shown only when a
+        // comparison with both branches is loaded.
+        if self.view_mode == ViewMode::Split {
+            if let Some((base, head)) = self.loaded_branches() {
+                let ctx = ui.ctx().clone();
+                if split_panel_header_ui(ui, &base, &head, &palette) {
+                    self.swap_loaded_branches(&ctx);
+                    return;
+                }
+                ui.add_space(6.0);
+            }
         }
         // Special bodies (images, Markdown preview, whole file) have
         // variable height and are rendered normally; plain text diffs go
@@ -3064,6 +3145,85 @@ impl eframe::App for DiffViewerApp {
 /// Sun/moon theme toggle, drawn with painter shapes (no emoji glyphs, which
 /// egui's default font may not have). 32x32 hit area to match the 28px-tall
 /// toolbar controls, with a hover background like a normal button.
+/// Painter-drawn swap (two opposing arrows) icon button. When
+/// `enabled` is false it renders muted and ignores clicks, so the
+/// control can stay between the branch fields without being usable
+/// until both branches are present.
+fn swap_button(ui: &mut egui::Ui, enabled: bool, palette: &Palette) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(36.0, 28.0), sense);
+    let painter = ui.painter_at(rect);
+    if enabled && response.hovered() {
+        painter.rect_filled(rect, 6.0, palette.border);
+    }
+    let color = if enabled {
+        palette.accent
+    } else {
+        palette.muted
+    };
+    let c = rect.center();
+    // Top arrow pointing right, bottom arrow pointing left.
+    for (y, dir) in [(c.y - 5.0, 1.0f32), (c.y + 5.0, -1.0f32)] {
+        let tail = Pos2::new(c.x - 9.0 * dir, y);
+        let tip = Pos2::new(c.x + 9.0 * dir, y);
+        painter.line_segment([tail, tip], Stroke::new(2.0, color));
+        painter.line_segment(
+            [tip, Pos2::new(tip.x - 5.0 * dir, y - 4.0)],
+            Stroke::new(2.0, color),
+        );
+        painter.line_segment(
+            [tip, Pos2::new(tip.x - 5.0 * dir, y + 4.0)],
+            Stroke::new(2.0, color),
+        );
+    }
+    response
+}
+
+/// Header strip above the side-by-side panels: base branch on the
+/// left half, head branch on the right half, swap button centered
+/// between the two panels. Returns true when swap was clicked.
+fn split_panel_header_ui(ui: &mut egui::Ui, base: &str, head: &str, palette: &Palette) -> bool {
+    let mut swap_clicked = false;
+    egui::Frame::new()
+        .fill(palette.panel_bg)
+        .stroke(Stroke::new(1.0, palette.border))
+        .inner_margin(Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            let total = ui.available_width();
+            let side = ((total - 36.0) / 2.0).max(60.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.allocate_ui_with_layout(
+                    Vec2::new(side, 28.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.strong(format!("Base: {base}"))
+                            .on_hover_text(base.to_owned());
+                    },
+                );
+                if swap_button(ui, true, palette)
+                    .on_hover_text("Swap base and head")
+                    .clicked()
+                {
+                    swap_clicked = true;
+                }
+                ui.allocate_ui_with_layout(
+                    Vec2::new(side, 28.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.strong(format!("Head: {head}"))
+                            .on_hover_text(head.to_owned());
+                    },
+                );
+            });
+        });
+    swap_clicked
+}
+
 fn theme_toggle_button(ui: &mut egui::Ui, dark: bool, palette: &Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
     let painter = ui.painter_at(rect);

@@ -64,8 +64,10 @@ Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
 ## Confrontare due branch
 
 Selettore provider in alto: **Local / GitHub / GitLab / Azure DevOps /
-Paste diff**. Il pulsante **Swap** scambia base e head e ri-esegue il
-confronto (per diff incollati/di esempio scambia i campi).
+Paste diff**. Il pulsante **Swap** (icona ⇄ tra i campi Base e Head, attivo solo
+quando entrambi i branch sono presenti; in vista side-by-side sta al
+centro, tra i due pannelli) scambia base e head e ri-esegue il
+confronto (non è mostrato per diff incollati/di esempio, che non hanno branch).
 
 - **Local** (desktop): percorso del repo + ref base/head. Esegue
   `git diff base...head` (three-dot, come GitHub). I ref possono essere
