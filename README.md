@@ -244,8 +244,10 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   anche per cartella, binari segnalati senza conteggi), filtro per percorso,
   campo **Jump to file** (con pulsante di cancellazione), click per
   un singolo file o tutti. A destra nell'intestazione della sidebar,
-  il **pulsante opzioni ⋯** (solo puntini, nessun testo Tree/Flat;
-  il tooltip dice la modalità corrente) apre un menu con la voce
+  il **pulsante Options** (testo Options e chevron a destra nel
+  segmento, come gli altri dropdown; il tooltip dice la modalità
+  corrente) apre un menu allineato esattamente al suo bordo
+  sinistro, con la voce
   **File view** e freccia di sottomenu: passando sopra o cliccando
   si apre il sottomenu **Tree**/**Flat** (solo testo, attiva
   evidenziata e con spunta, tooltip ciascuna) che sceglie la vista: **Tree** raggruppa

@@ -5452,11 +5452,12 @@ impl DiffViewerApp {
         // top edge and baseline (the sidebar and central frames both
         // use a 12x8 inner margin) and the Files panel reads as part
         // of the app, not a detached card. Inside: [Files icon] Files
-        // ........ [options dots] [collapse], one row always: on a
+        // ........ [Options v] [collapse], one row always: on a
         // narrow sidebar the icon drops out instead of wrapping
-        // under the heading. The dots button shows no Tree/Flat
-        // text; it opens a menu whose "File view" item has a
-        // submenu arrow to Tree / Flat.
+        // under the heading. The Options button is the general
+        // dropdown field (text left, chevron segment right); it
+        // opens a menu whose "File view" item has a submenu
+        // arrow to Tree / Flat.
         egui::Frame::new()
             .fill(palette.panel_bg)
             .stroke(Stroke::new(1.0, palette.border))
@@ -5464,21 +5465,22 @@ impl DiffViewerApp {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     // Content width inside the strip: heading (~52px) +
-                    // options dots (32px) + collapse (32px) + gaps;
+                    // Options field (112px) + collapse (32px) + gaps;
                     // the Files icon (20px + 8px gap) only when it
                     // all fits on one row.
                     let strip_w = ui.available_width();
-                    if strip_w >= 180.0 {
+                    if strip_w >= 260.0 {
                         icon_label(ui, &palette, Icon::Files);
                     }
                     ui.heading("Files");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         // Right-to-left: collapse at the far right edge,
-                        // options dots just left of it. The dots button
-                        // carries no Tree/Flat text; its tooltip names
-                        // the current mode, and the menu is
-                        // "File view" with a submenu arrow opening
-                        // Tree / Flat (active checkmarked/highlighted).
+                        // the Options dropdown field just left of it,
+                        // integrated in the strip at the same 28px
+                        // height. Its tooltip names the current mode,
+                        // and the menu is "File view" with a submenu
+                        // arrow opening Tree / Flat (active
+                        // checkmarked/highlighted).
                         if icon_only_button(ui, &palette, Icon::PanelLeftClose, false)
                             .on_hover_text(
                                 "Collapse the file list (drag its right edge to resize it)",
@@ -5488,41 +5490,52 @@ impl DiffViewerApp {
                             self.sidebar_collapsed = true;
                             self.persist_layout();
                         }
-                        let dots = icon_only_button(ui, &palette, Icon::Dots, false).on_hover_text(
-                            format!(
+                        let options = dropdown_field(ui, &palette, 112.0, 28.0, "Options", None)
+                            .on_hover_text(format!(
                                 "File view options \u{2014} current: {}. Choose Tree or Flat",
                                 self.sidebar_grouping.label()
-                            ),
-                        );
+                            ));
                         let mut grouping_changed = false;
-                        egui::Popup::menu(&dots).width(176.0).show(|ui| {
-                            ui.set_min_width(160.0);
-                            let submenu = ui.menu_button("File view", |ui| {
-                                ui.set_min_width(140.0);
-                                let mut changed = false;
-                                for mode in [SidebarGrouping::Tree, SidebarGrouping::Flat] {
-                                    let selected = self.sidebar_grouping == mode;
-                                    if dropdown_item(
-                                        ui,
-                                        &palette,
-                                        mode.label(),
-                                        selected,
-                                        Some(selected),
-                                    )
-                                    .on_hover_text(mode.tooltip())
-                                    .clicked()
-                                    {
-                                        if !selected {
-                                            self.sidebar_grouping = mode;
-                                            changed = true;
+                        // Left edge exactly under the Options
+                        // button's left edge: BOTTOM_START with no
+                        // alternative aligns, so egui never flips
+                        // or offsets it left to fit the screen.
+                        egui::Popup::menu(&options)
+                            .width(184.0)
+                            .gap(4.0)
+                            .align(egui::RectAlign::BOTTOM_START)
+                            .align_alternatives(&[])
+                            .show(|ui| {
+                                ui.set_min_width(168.0);
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.spacing_mut().button_padding = Vec2::new(12.0, 7.0);
+                                let submenu = ui.menu_button("File view", |ui| {
+                                    ui.set_min_width(152.0);
+                                    ui.spacing_mut().item_spacing.y = 2.0;
+                                    let mut changed = false;
+                                    for mode in [SidebarGrouping::Tree, SidebarGrouping::Flat] {
+                                        let selected = self.sidebar_grouping == mode;
+                                        if dropdown_item(
+                                            ui,
+                                            &palette,
+                                            mode.label(),
+                                            selected,
+                                            Some(selected),
+                                        )
+                                        .on_hover_text(mode.tooltip())
+                                        .clicked()
+                                        {
+                                            if !selected {
+                                                self.sidebar_grouping = mode;
+                                                changed = true;
+                                            }
+                                            ui.close();
                                         }
-                                        ui.close();
                                     }
-                                }
-                                changed
+                                    changed
+                                });
+                                grouping_changed = submenu.inner.unwrap_or(false);
                             });
-                            grouping_changed = submenu.inner.unwrap_or(false);
-                        });
                         if grouping_changed {
                             self.persist_layout();
                         }
@@ -9169,8 +9182,9 @@ fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, 
 
 /// Configuration for the one general dropdown component used by
 /// every value dropdown in the app (Settings > Diff and the
-/// toolbar provider picker; the sidebar File view choice is an
-/// options-dots menu with a submenu instead):
+/// toolbar provider picker; the sidebar File view choice reuses
+/// the same field as an "Options" button opening a menu with a
+/// submenu instead of a value popup):
 /// value text on the left (optional leading icon for the provider),
 /// a subtle right-side segment separated by a divider holding the
 /// polished chevron (flipped up while open, accent border while
@@ -9282,17 +9296,20 @@ fn dropdown_item(
 /// The general dropdown: closed field showing `current`, open
 /// popup listing `options` (value, label, tooltip). Returns true
 /// when the value changed.
-fn dropdown<T: Copy + PartialEq>(
+/// The closed field of the general dropdown (also the sidebar
+/// "Options" button): label text left (optional leading icon),
+/// subtle right-side segment with divider holding the polished
+/// chevron, flipped up and accent-bordered while its popup is
+/// open. The caller attaches the popup/menu to the response.
+fn dropdown_field(
     ui: &mut egui::Ui,
     palette: &Palette,
-    config: DropdownConfig,
+    width: f32,
+    height: f32,
     current: &str,
-    tooltip: &str,
-    options: &[(T, &str, &str)],
-    value: &mut T,
-) -> bool {
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(config.width, config.height), Sense::click());
+    leading_icon: Option<Icon>,
+) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     // The popup toggles on this frame's click (pointer or
     // Space/Enter on the focused field), so the drawn open state
     // is the stored state flipped by a click.
@@ -9354,7 +9371,7 @@ fn dropdown<T: Copy + PartialEq>(
         open,
     );
     let mut text_x = rect.min.x + 12.0;
-    if let Some(icon) = config.leading_icon {
+    if let Some(icon) = leading_icon {
         draw_icon(
             &painter,
             Rect::from_center_size(
@@ -9381,7 +9398,27 @@ fn dropdown<T: Copy + PartialEq>(
             egui::StrokeKind::Outside,
         );
     }
-    let response = response.on_hover_text(tooltip);
+    response
+}
+
+fn dropdown<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    config: DropdownConfig,
+    current: &str,
+    tooltip: &str,
+    options: &[(T, &str, &str)],
+    value: &mut T,
+) -> bool {
+    let response = dropdown_field(
+        ui,
+        palette,
+        config.width,
+        config.height,
+        current,
+        config.leading_icon,
+    )
+    .on_hover_text(tooltip);
     let mut changed = false;
     egui::Popup::menu(&response)
         .width(config.width)
