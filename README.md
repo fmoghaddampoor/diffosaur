@@ -207,7 +207,8 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   combinazione di tasti — con Ctrl/Cmd, Alt, Shift — viene
   salvata, Esc annulla, un conflitto con un'altra scorciatoia
   viene spiegato sotto la riga senza salvare; pulsante **Reset**
-  sulla riga modificata e **Reset all shortcuts** per tornare ai
+  subito accanto al chip modificato (prima dell'etichetta
+  dell'azione) e **Reset all shortcuts** in fondo per tornare ai
   default. Modificabili: Open Settings, tema, vista
   Unified/Side-by-side, Next/Previous (le frecce Giù/Su restano
   sempre attive come seconda scorciatoia), Find e Compare.

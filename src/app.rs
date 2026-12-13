@@ -5344,8 +5344,14 @@ impl DiffViewerApp {
                                                                     ),
                                                                 );
                                                             }
-                                                            ui.label("\u{2014}");
-                                                            ui.label(action.action_label());
+                                                            // Reset sits immediately
+                                                            // next to the changed
+                                                            // chip (before the
+                                                            // action label), so it
+                                                            // clearly belongs to
+                                                            // that shortcut — not
+                                                            // at the row's far
+                                                            // right edge.
                                                             if !self.shortcuts.is_default(action)
                                                                 && ui
                                                                     .button("Reset")
@@ -5361,6 +5367,8 @@ impl DiffViewerApp {
                                                                     ShortcutUiAction::Reset(action),
                                                                 );
                                                             }
+                                                            ui.label("\u{2014}");
+                                                            ui.label(action.action_label());
                                                         }
                                                         ShortcutRow::Fixed {
                                                             keys,
