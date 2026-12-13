@@ -303,8 +303,8 @@ impl SettingsTab {
 
     fn icon(self) -> Icon {
         match self {
-            SettingsTab::Appearance => Icon::Sun,
-            SettingsTab::Diff => Icon::Diff,
+            SettingsTab::Appearance => Icon::Appearance,
+            SettingsTab::Diff => Icon::DiffPlusMinus,
             SettingsTab::Shortcuts => Icon::Keyboard,
         }
     }
@@ -347,21 +347,21 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
         SettingsSearchEntry {
             id: SettingsRowId::Theme,
             tab: SettingsTab::Appearance,
-            icon: Icon::Preview,
+            icon: Icon::Appearance,
             label: "Theme".to_owned(),
             keywords: "appearance light dark system mode color colour t toggle",
         },
         SettingsSearchEntry {
             id: SettingsRowId::ViewMode,
             tab: SettingsTab::Diff,
-            icon: Icon::Diff,
+            icon: Icon::ViewMode,
             label: "View mode".to_owned(),
             keywords: "unified side-by-side split columns u s",
         },
         SettingsSearchEntry {
             id: SettingsRowId::ContextLines,
             tab: SettingsTab::Diff,
-            icon: Icon::Page,
+            icon: Icon::ContextLines,
             label: "Context lines".to_owned(),
             keywords: "context lines unchanged around change 3 10 25",
         },
@@ -4417,7 +4417,7 @@ impl DiffViewerApp {
             .show(ctx, |ui| {
                 ui.set_width(dialog_width);
                 ui.horizontal(|ui| {
-                    icon_label_colored(ui, Icon::Gear, palette.text);
+                    icon_label_large_colored(ui, Icon::Gear, palette.text);
                     ui.heading("Settings");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if icon_only_button(ui, &palette, Icon::Close, false)
@@ -4431,12 +4431,12 @@ impl DiffViewerApp {
                 ui.separator();
                 // Search settings across all categories.
                 ui.horizontal(|ui| {
-                    icon_label(ui, &palette, Icon::Search);
+                    icon_label_large_colored(ui, Icon::Search, palette.text);
                     let search_width = (dialog_width
                         - if self.settings_search.is_empty() {
-                            28.0
+                            40.0
                         } else {
-                            68.0
+                            80.0
                         })
                     .max(140.0);
                     let response = ui
@@ -4480,7 +4480,7 @@ impl DiffViewerApp {
                     ui.add_space(4.0);
                     if matches.is_empty() {
                         ui.horizontal(|ui| {
-                            icon_label(ui, &palette, Icon::Search);
+                            icon_label_large_colored(ui, Icon::Search, palette.text);
                             ui.label(RichText::new("No settings match").color(palette.muted))
                                 .on_hover_text("No setting matches this search");
                         });
@@ -4545,9 +4545,9 @@ impl DiffViewerApp {
                     ui.separator();
                     // Aligned label column for every settings row.
                     let label_col = |ui: &mut egui::Ui, icon: Icon, label: &str| {
-                        icon_label_colored(ui, icon, palette.text);
+                        icon_label_large_colored(ui, icon, palette.text);
                         ui.add_sized(
-                            [label_width, 28.0],
+                            [label_width, 32.0],
                             egui::Label::new(RichText::new(label).strong()),
                         );
                     };
@@ -4581,7 +4581,7 @@ impl DiffViewerApp {
                                 SettingsTab::Appearance => {
                                     row_frame(SettingsRowId::Theme).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Preview, "Theme");
+                                            label_col(ui, Icon::Appearance, "Theme");
                                             for (pref, icon, label, tooltip) in [
                                                 (
                                                     ThemePref::Light,
@@ -4618,8 +4618,8 @@ impl DiffViewerApp {
                                 SettingsTab::Diff => {
                                     row_frame(SettingsRowId::ViewMode).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Diff, "View mode");
-                                            icon_label_colored(
+                                            label_col(ui, Icon::ViewMode, "View mode");
+                                            icon_label_large_colored(
                                                 ui,
                                                 match self.view_mode {
                                                     ViewMode::Unified => Icon::Unified,
@@ -4652,7 +4652,7 @@ impl DiffViewerApp {
                                                         ),
                                                     ] {
                                                         ui.horizontal(|ui| {
-                                                            icon_label_colored(
+                                                            icon_label_large_colored(
                                                                 ui,
                                                                 icon,
                                                                 palette.text,
@@ -4679,8 +4679,12 @@ impl DiffViewerApp {
                                     ui.add_space(4.0);
                                     row_frame(SettingsRowId::ContextLines).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Page, "Context lines");
-                                            icon_label_colored(ui, Icon::Page, palette.text);
+                                            label_col(ui, Icon::ContextLines, "Context lines");
+                                            icon_label_large_colored(
+                                                ui,
+                                                Icon::ContextLines,
+                                                palette.text,
+                                            );
                                             let before = self.context_lines;
                                             egui::ComboBox::from_id_salt("settings_context_lines")
                                                 .selected_text(format!(
@@ -4691,9 +4695,9 @@ impl DiffViewerApp {
                                                 .show_ui(ui, |ui| {
                                                     for n in [3u32, 10, 25] {
                                                         ui.horizontal(|ui| {
-                                                            icon_label_colored(
+                                                            icon_label_large_colored(
                                                                 ui,
-                                                                Icon::Page,
+                                                                Icon::ContextLines,
                                                                 palette.text,
                                                             );
                                                             ui.selectable_value(
@@ -4727,7 +4731,7 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::HideWhitespace).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, Icon::Whitespace, "Whitespace");
-                                            icon_label_colored(
+                                            icon_label_large_colored(
                                                 ui,
                                                 if self.ignore_whitespace {
                                                     Icon::EyeOff
@@ -4765,7 +4769,7 @@ impl DiffViewerApp {
                                                         ),
                                                     ] {
                                                         ui.horizontal(|ui| {
-                                                            icon_label_colored(
+                                                            icon_label_large_colored(
                                                                 ui,
                                                                 icon,
                                                                 palette.text,
@@ -4794,7 +4798,7 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::HideViewed).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, Icon::Eye, "Viewed files");
-                                            icon_label_colored(
+                                            icon_label_large_colored(
                                                 ui,
                                                 if self.hide_viewed {
                                                     Icon::EyeOff
@@ -4829,7 +4833,7 @@ impl DiffViewerApp {
                                                         ),
                                                     ] {
                                                         ui.horizontal(|ui| {
-                                                            icon_label_colored(
+                                                            icon_label_large_colored(
                                                                 ui,
                                                                 icon,
                                                                 palette.text,
@@ -4859,7 +4863,7 @@ impl DiffViewerApp {
                                     for (i, (keys, action, icon)) in SHORTCUTS.iter().enumerate() {
                                         row_frame(SettingsRowId::Shortcut(i)).show(ui, |ui| {
                                             ui.horizontal_wrapped(|ui| {
-                                                icon_label(ui, &palette, *icon);
+                                                icon_label_large_colored(ui, *icon, palette.text);
                                                 ui.add_sized([104.0, 28.0], |ui: &mut egui::Ui| {
                                                     kbd_chip(ui, &palette, keys)
                                                 });
@@ -7892,6 +7896,14 @@ enum Icon {
     EyeOff,
     Eye,
     Whitespace,
+    /// Half-dark contrast circle (Settings > Appearance).
+    Appearance,
+    /// Plus/minus diff rows (Settings > Diff category).
+    DiffPlusMinus,
+    /// Split-columns layout (Settings > Diff > View mode).
+    ViewMode,
+    /// Lines with expand arrows (Settings > Diff > Context lines).
+    ContextLines,
     Branch,
     Key,
     Back,
@@ -8172,6 +8184,62 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             for dx in [-3.5f32, 0.0, 3.5] {
                 painter.circle_filled(Pos2::new(c.x + dx, c.y - 2.0), 1.4, color);
             }
+        }
+        Icon::Appearance => {
+            // Half-dark contrast circle.
+            painter.circle_stroke(c, 6.0, st);
+            let mut half = Vec::new();
+            for i in 0..=12 {
+                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 12.0;
+                half.push(c + Vec2::new(a.cos(), a.sin()) * 6.0);
+            }
+            painter.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
+        }
+        Icon::DiffPlusMinus => {
+            // A "+" row over a "-" row, each with its diff line.
+            painter.line_segment(
+                [Pos2::new(l + 1.0, c.y - 3.5), Pos2::new(l + 5.0, c.y - 3.5)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 3.0, c.y - 5.5), Pos2::new(l + 3.0, c.y - 1.5)],
+                st,
+            );
+            painter.line_segment([Pos2::new(l + 7.0, c.y - 3.5), Pos2::new(r, c.y - 3.5)], st);
+            painter.line_segment(
+                [Pos2::new(l + 1.0, c.y + 3.5), Pos2::new(l + 5.0, c.y + 3.5)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(l + 7.0, c.y + 3.5), Pos2::new(r - 2.0, c.y + 3.5)],
+                st,
+            );
+        }
+        Icon::ViewMode => {
+            // Split-columns layout: frame, divider, lines per column.
+            painter.rect_stroke(
+                Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b)),
+                2.0,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([Pos2::new(c.x, t), Pos2::new(c.x, b)], st);
+            for y in [c.y - 3.5, c.y, c.y + 3.5] {
+                painter.line_segment([Pos2::new(l + 2.0, y), Pos2::new(c.x - 2.0, y)], st);
+                painter.line_segment([Pos2::new(c.x + 2.0, y), Pos2::new(r - 2.0, y)], st);
+            }
+        }
+        Icon::ContextLines => {
+            // Lines with up/down expand arrows on the right.
+            for (i, w) in [9.0f32, 11.0, 9.0].iter().enumerate() {
+                let y = c.y - 4.5 + i as f32 * 4.5;
+                painter.line_segment([Pos2::new(l, y), Pos2::new(l + w, y)], st);
+            }
+            painter.line_segment([Pos2::new(r - 1.0, t), Pos2::new(r - 1.0, b)], st);
+            painter.line_segment([Pos2::new(r - 3.5, t + 2.5), Pos2::new(r - 1.0, t)], st);
+            painter.line_segment([Pos2::new(r + 1.5, t + 2.5), Pos2::new(r - 1.0, t)], st);
+            painter.line_segment([Pos2::new(r - 3.5, b - 2.5), Pos2::new(r - 1.0, b)], st);
+            painter.line_segment([Pos2::new(r + 1.5, b - 2.5), Pos2::new(r - 1.0, b)], st);
         }
         Icon::Branch => {
             // Git branch: trunk with two commits, fork to a third.
@@ -8501,6 +8569,251 @@ fn draw_theme_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color
     }
 }
 
+/// Large (~24px), bold, meaningful Settings icons, Octicon
+/// quality: Appearance is a half-dark contrast circle, Diff is
+/// plus/minus diff rows, Shortcuts is a keyboard with keys and a
+/// spacebar, View mode is a split-columns layout, Context lines
+/// is lines with up/down expand arrows, Whitespace is the space
+/// symbol (low bar with upturned ends) under three dots, Viewed
+/// files is a wide eye with a filled pupil (eye-off adds a bold
+/// slash). Drawn with thick strokes/fills in full-strength
+/// `color` (white on the selected accent fill), so every icon
+/// stays high-contrast in light and dark themes. Icons without
+/// a dedicated large design fall back to the 16px set.
+fn draw_settings_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height()) / 24.0;
+    let st = Stroke::new(2.6 * s, color);
+    let bold = Stroke::new(3.0 * s, color);
+    // Thick line with round caps.
+    let line = |painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke| {
+        painter.line_segment([a, b], stroke);
+        painter.circle_filled(a, stroke.width / 2.0, color);
+        painter.circle_filled(b, stroke.width / 2.0, color);
+    };
+    let pt = |dx: f32, dy: f32| Pos2::new(c.x + dx * s, c.y + dy * s);
+    match icon {
+        Icon::Appearance => {
+            // Half-dark contrast circle: outlined disc, right
+            // half filled (light vs dark at a glance).
+            let mut half = Vec::new();
+            for i in 0..=24 {
+                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 24.0;
+                half.push(c + Vec2::new(a.cos(), a.sin()) * 9.0 * s);
+            }
+            painter.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
+            painter.circle_stroke(c, 9.0 * s, bold);
+        }
+        Icon::DiffPlusMinus => {
+            // "+" row over "-" row, each with its diff line.
+            line(painter, pt(-10.5, -5.0), pt(-4.5, -5.0), bold);
+            line(painter, pt(-7.5, -8.0), pt(-7.5, -2.0), bold);
+            line(painter, pt(-1.0, -5.0), pt(10.5, -5.0), bold);
+            line(painter, pt(-10.5, 5.0), pt(-4.5, 5.0), bold);
+            line(painter, pt(-1.0, 5.0), pt(7.5, 5.0), bold);
+        }
+        Icon::Keyboard => {
+            // Wide keyboard: rounded frame, two rows of keys and
+            // a long spacebar.
+            painter.rect_stroke(
+                Rect::from_min_max(pt(-11.0, -8.0), pt(11.0, 8.0)),
+                3.0 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            for dx in [-7.0f32, -2.33, 2.33, 7.0] {
+                painter.rect_filled(
+                    Rect::from_min_max(pt(dx - 1.5, -4.6), pt(dx + 1.5, -1.6)),
+                    1.0 * s,
+                    color,
+                );
+            }
+            for dx in [-7.0f32, 7.0] {
+                painter.rect_filled(
+                    Rect::from_min_max(pt(dx - 1.5, 1.6), pt(dx + 1.5, 4.6)),
+                    1.0 * s,
+                    color,
+                );
+            }
+            painter.rect_filled(
+                Rect::from_min_max(pt(-4.0, 1.6), pt(4.0, 4.6)),
+                1.0 * s,
+                color,
+            );
+        }
+        Icon::ViewMode | Icon::Split => {
+            // Split-columns layout: frame, centre divider and
+            // text lines in both columns.
+            painter.rect_stroke(
+                Rect::from_min_max(pt(-10.5, -9.0), pt(10.5, 9.0)),
+                2.5 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment([pt(0.0, -9.0), pt(0.0, 9.0)], st);
+            for dy in [-4.5f32, 0.0, 4.5] {
+                line(
+                    painter,
+                    pt(-7.0, dy),
+                    pt(-3.0, dy),
+                    Stroke::new(2.4 * s, color),
+                );
+                line(
+                    painter,
+                    pt(3.0, dy),
+                    pt(7.0, dy),
+                    Stroke::new(2.4 * s, color),
+                );
+            }
+        }
+        Icon::Unified => {
+            // One column: frame with full-width lines.
+            painter.rect_stroke(
+                Rect::from_min_max(pt(-10.5, -9.0), pt(10.5, 9.0)),
+                2.5 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            for (dy, end) in [(-4.5f32, 7.5f32), (0.0, 4.5), (4.5, 7.5)] {
+                line(
+                    painter,
+                    pt(-7.5, dy),
+                    pt(end, dy),
+                    Stroke::new(2.4 * s, color),
+                );
+            }
+        }
+        Icon::ContextLines => {
+            // Three lines (the middle one longest) with up/down
+            // expand arrows on the right: more context around
+            // the change.
+            for (dy, end) in [(-6.0f32, 2.0f32), (0.0, 5.0), (6.0, 2.0)] {
+                line(painter, pt(-10.5, dy), pt(end, dy), bold);
+            }
+            line(painter, pt(8.3, -7.5), pt(8.3, 7.5), st);
+            line(painter, pt(5.6, -4.8), pt(8.3, -8.3), st);
+            line(painter, pt(10.8, -4.8), pt(8.3, -8.3), st);
+            line(painter, pt(5.6, 4.8), pt(8.3, 8.3), st);
+            line(painter, pt(10.8, 4.8), pt(8.3, 8.3), st);
+        }
+        Icon::Whitespace => {
+            // Space symbol: three dots over a low bar with
+            // upturned ends.
+            for dx in [-6.0f32, 0.0, 6.0] {
+                painter.circle_filled(pt(dx, -5.5), 2.1 * s, color);
+            }
+            line(painter, pt(-9.5, -0.5), pt(-9.5, 8.0), bold);
+            line(painter, pt(-9.5, 8.0), pt(9.5, 8.0), bold);
+            line(painter, pt(9.5, 8.0), pt(9.5, -0.5), bold);
+        }
+        Icon::Eye | Icon::EyeOff => {
+            // Wide almond eye with a filled pupil; eye-off adds
+            // a bold diagonal slash.
+            let mut outline = Vec::new();
+            for i in 0..=24 {
+                let x = -11.0 + 22.0 * i as f32 / 24.0;
+                let y = -6.8 * (std::f32::consts::PI * i as f32 / 24.0).sin();
+                outline.push(pt(x, y));
+            }
+            for i in (0..=24).rev() {
+                let x = -11.0 + 22.0 * i as f32 / 24.0;
+                let y = 6.8 * (std::f32::consts::PI * i as f32 / 24.0).sin();
+                outline.push(pt(x, y));
+            }
+            painter.add(egui::Shape::closed_line(outline, st));
+            painter.circle_filled(c, 3.4 * s, color);
+            if icon == Icon::EyeOff {
+                line(painter, pt(-10.0, 9.0), pt(10.0, -9.0), bold);
+            }
+        }
+        Icon::Sun | Icon::Moon | Icon::Monitor => draw_theme_icon(painter, rect, icon, color),
+        Icon::Gear => {
+            painter.circle_stroke(c, 4.0 * s, st);
+            for i in 0..8 {
+                let a = std::f32::consts::TAU * i as f32 / 8.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                line(painter, c + d * 6.0 * s, c + d * 9.5 * s, bold);
+            }
+        }
+        Icon::Search => {
+            painter.circle_stroke(pt(-2.0, -2.0), 6.8 * s, bold);
+            line(
+                painter,
+                pt(3.0, 3.0),
+                pt(9.5, 9.5),
+                Stroke::new(3.4 * s, color),
+            );
+        }
+        Icon::Prev => {
+            line(painter, pt(4.0, -8.0), pt(-4.5, 0.0), bold);
+            line(painter, pt(-4.5, 0.0), pt(4.0, 8.0), bold);
+        }
+        Icon::Next => {
+            line(painter, pt(-4.0, -8.0), pt(4.5, 0.0), bold);
+            line(painter, pt(4.5, 0.0), pt(-4.0, 8.0), bold);
+        }
+        Icon::Play => {
+            painter.add(egui::Shape::convex_polygon(
+                vec![pt(-6.0, -9.0), pt(9.0, 0.0), pt(-6.0, 9.0)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::Close => {
+            line(painter, pt(-7.0, -7.0), pt(7.0, 7.0), bold);
+            line(painter, pt(7.0, -7.0), pt(-7.0, 7.0), bold);
+        }
+        Icon::Copy => {
+            painter.rect_stroke(
+                Rect::from_min_max(pt(-3.0, -3.0), pt(9.0, 9.0)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            line(painter, pt(-9.0, 3.0), pt(-9.0, -9.0), st);
+            line(painter, pt(-9.0, -9.0), pt(3.0, -9.0), st);
+        }
+        Icon::Branch => {
+            line(painter, pt(-6.0, -8.0), pt(-6.0, 8.0), st);
+            line(painter, pt(-6.0, 0.0), pt(6.0, -4.0), st);
+            line(painter, pt(6.0, -4.0), pt(6.0, -8.0), st);
+            for pos in [pt(-6.0, -8.0), pt(-6.0, 8.0), pt(6.0, -8.0)] {
+                painter.circle_filled(pos, 3.0 * s, color);
+            }
+        }
+        Icon::Page => {
+            painter.rect_stroke(
+                Rect::from_min_max(pt(-7.5, -9.5), pt(7.5, 9.5)),
+                2.0 * s,
+                st,
+                egui::StrokeKind::Inside,
+            );
+            for dy in [-3.5f32, 1.5] {
+                line(
+                    painter,
+                    pt(-4.0, dy),
+                    pt(4.0, dy),
+                    Stroke::new(2.4 * s, color),
+                );
+            }
+        }
+        _ => draw_icon(painter, rect, icon, color),
+    }
+}
+
+/// Standalone large (~24px) Settings icon in a 28x32 slot, in
+/// full-strength color (row labels, dropdown values/options,
+/// shortcut rows).
+fn icon_label_large_colored(ui: &mut egui::Ui, icon: Icon, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(28.0, 32.0), Sense::hover());
+    draw_settings_icon(
+        &ui.painter_at(rect),
+        Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
+        icon,
+        color,
+    );
+}
+
 /// Icon + label button that can be disabled. A disabled button keeps
 /// hover sensing (not click), so its tooltip still explains why it
 /// is unavailable, and it renders muted in both themes.
@@ -8577,7 +8890,7 @@ fn icon_button_full(
         Sense::hover()
     };
     let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, if big { 36.0 } else { 28.0 }), sense);
+        ui.allocate_exact_size(Vec2::new(width, if big { 40.0 } else { 28.0 }), sense);
     let painter = ui.painter_at(rect);
     let (fill, fg, border) = if !enabled {
         (palette.panel_bg, palette.muted, palette.border)
@@ -8614,17 +8927,30 @@ fn icon_button_full(
             egui::StrokeKind::Outside,
         );
     }
-    draw_icon(
-        &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.min.x + if big { 18.0 } else { 15.0 }, rect.center().y),
-            Vec2::splat(if big { 22.0 } else { 16.0 }),
-        ),
-        icon,
-        fg,
-    );
+    if big {
+        // Settings nav/search rows: large meaningful icon.
+        draw_settings_icon(
+            &painter,
+            Rect::from_center_size(
+                Pos2::new(rect.min.x + 20.0, rect.center().y),
+                Vec2::splat(24.0),
+            ),
+            icon,
+            fg,
+        );
+    } else {
+        draw_icon(
+            &painter,
+            Rect::from_center_size(
+                Pos2::new(rect.min.x + 15.0, rect.center().y),
+                Vec2::splat(16.0),
+            ),
+            icon,
+            fg,
+        );
+    }
     painter.text(
-        Pos2::new(rect.min.x + if big { 34.0 } else { 27.0 }, rect.center().y),
+        Pos2::new(rect.min.x + if big { 38.0 } else { 27.0 }, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font,

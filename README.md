@@ -187,8 +187,10 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   tagliate dentro il proprio pannello.
 - **Settings** (ingranaggio in alto a destra, o Ctrl+,):
   dialogo modale stile GitHub con **ricerca dei settings** in alto e
-  categorie in un **elenco a sinistra** (**Appearance**, **Diff**,
-  **Shortcuts**: icona+etichetta, categoria selezionata evidenziata,
+  categorie in un **elenco a sinistra** (**Appearance** cerchio
+  metà scuro, **Diff** righe +/-, **Shortcuts** tastiera con
+  tasti: icone grandi ~24px, in grassetto e ad alto contrasto,
+  +etichetta, categoria selezionata evidenziata,
   tooltip); a destra il pannello con i settings modificabili della
   categoria scelta: **Appearance** (tema Light/Dark/System, pulsanti
   con icone grandi e ben visibili — sole con disco e raggi, luna
@@ -196,7 +198,10 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   (dropdown **View mode** Unified/Side-by-side, dropdown **Context
   lines** 3/10/25, dropdown **Whitespace** (Hide/Show whitespace)
   e dropdown **Viewed files** (Hide/Show viewed files), ogni riga
-  con icona grande e ben visibile+etichetta e tooltip), **Shortcuts**
+  con icona grande ~24px e significativa+etichetta e tooltip:
+  View mode colonne divise, Context lines righe con frecce di
+  espansione, Whitespace simbolo dello spazio con puntini,
+  Viewed files occhio grande), **Shortcuts**
   (elenco completo, es. `T — Toggles dark/light`, `Ctrl+, — Open
   Settings`). Scrivendo nella ricerca si salta al primo setting
   corrispondente in qualsiasi categoria (match evidenziati; click su
