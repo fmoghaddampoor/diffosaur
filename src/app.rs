@@ -251,39 +251,22 @@ enum SettingsTab {
 /// "Ctrl+, \u{2014} Open Settings") and searchable from the
 /// Settings search box. Keep in
 /// sync with the key handling in `eframe::App::ui` and the search box.
-const SHORTCUTS: &[(&str, &str, Icon)] = &[
-    ("Ctrl+,", "Open Settings", Icon::Gear),
-    ("T", "Toggles dark/light", Icon::Sun),
-    ("U", "Unified diff view", Icon::Unified),
-    ("S", "Side-by-side diff view", Icon::Split),
-    ("j / Down", "Next diff (hunk), then next file", Icon::Next),
-    (
-        "k / Up",
-        "Previous diff (hunk), then previous file",
-        Icon::Prev,
-    ),
-    ("Ctrl+F", "Find text in the diff", Icon::Search),
-    (
-        "Enter",
-        "Compare (in a provider field) / next search match",
-        Icon::Play,
-    ),
-    (
-        "Ctrl+Enter",
-        "Compare the current provider inputs",
-        Icon::Play,
-    ),
+const SHORTCUTS: &[(&str, &str)] = &[
+    ("Ctrl+,", "Open Settings"),
+    ("T", "Toggles dark/light"),
+    ("U", "Unified diff view"),
+    ("S", "Side-by-side diff view"),
+    ("j / Down", "Next diff (hunk), then next file"),
+    ("k / Up", "Previous diff (hunk), then previous file"),
+    ("Ctrl+F", "Find text in the diff"),
+    ("Enter", "Compare (in a provider field) / next search match"),
+    ("Ctrl+Enter", "Compare the current provider inputs"),
     (
         "Down / Up",
         "Choose a branch suggestion (local branch field)",
-        Icon::Branch,
     ),
-    ("Ctrl/Cmd+C", "Copy the selected text", Icon::Copy),
-    (
-        "Esc",
-        "Clear the selection / close Settings or suggestions",
-        Icon::Close,
-    ),
+    ("Ctrl/Cmd+C", "Copy the selected text"),
+    ("Esc", "Clear the selection / close Settings or suggestions"),
 ];
 
 impl SettingsTab {
@@ -298,14 +281,6 @@ impl SettingsTab {
             SettingsTab::Appearance => "Appearance",
             SettingsTab::Diff => "Diff",
             SettingsTab::Shortcuts => "Shortcuts",
-        }
-    }
-
-    fn icon(self) -> Icon {
-        match self {
-            SettingsTab::Appearance => Icon::Appearance,
-            SettingsTab::Diff => Icon::DiffPlusMinus,
-            SettingsTab::Shortcuts => Icon::Keyboard,
         }
     }
 
@@ -333,7 +308,6 @@ enum SettingsRowId {
 struct SettingsSearchEntry {
     id: SettingsRowId,
     tab: SettingsTab,
-    icon: Icon,
     /// Shown in the search results, e.g. "T \u{2014} Toggles dark/light".
     label: String,
     keywords: &'static str,
@@ -347,44 +321,38 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
         SettingsSearchEntry {
             id: SettingsRowId::Theme,
             tab: SettingsTab::Appearance,
-            icon: Icon::Appearance,
             label: "Theme".to_owned(),
             keywords: "appearance light dark system mode color colour t toggle",
         },
         SettingsSearchEntry {
             id: SettingsRowId::ViewMode,
             tab: SettingsTab::Diff,
-            icon: Icon::ViewMode,
             label: "View mode".to_owned(),
             keywords: "unified side-by-side split columns u s",
         },
         SettingsSearchEntry {
             id: SettingsRowId::ContextLines,
             tab: SettingsTab::Diff,
-            icon: Icon::ContextLines,
             label: "Context lines".to_owned(),
             keywords: "context lines unchanged around change 3 10 25",
         },
         SettingsSearchEntry {
             id: SettingsRowId::HideWhitespace,
             tab: SettingsTab::Diff,
-            icon: Icon::Whitespace,
             label: "Whitespace".to_owned(),
             keywords: "whitespace hide show ignore spaces tabs git -w",
         },
         SettingsSearchEntry {
             id: SettingsRowId::HideViewed,
             tab: SettingsTab::Diff,
-            icon: Icon::Eye,
             label: "Viewed files".to_owned(),
             keywords: "viewed eye seen files hide show",
         },
     ];
-    for (i, (keys, action, icon)) in SHORTCUTS.iter().enumerate() {
+    for (i, (keys, action)) in SHORTCUTS.iter().enumerate() {
         entries.push(SettingsSearchEntry {
             id: SettingsRowId::Shortcut(i),
             tab: SettingsTab::Shortcuts,
-            icon: *icon,
             label: format!("{keys} \u{2014} {action}"),
             keywords: "shortcut keyboard key",
         });
@@ -4417,7 +4385,6 @@ impl DiffViewerApp {
             .show(ctx, |ui| {
                 ui.set_width(dialog_width);
                 ui.horizontal(|ui| {
-                    icon_label_large_colored(ui, Icon::Gear, palette.text);
                     ui.heading("Settings");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if icon_only_button(ui, &palette, Icon::Close, false)
@@ -4431,12 +4398,11 @@ impl DiffViewerApp {
                 ui.separator();
                 // Search settings across all categories.
                 ui.horizontal(|ui| {
-                    icon_label_large_colored(ui, Icon::Search, palette.text);
                     let search_width = (dialog_width
                         - if self.settings_search.is_empty() {
-                            40.0
+                            0.0
                         } else {
-                            80.0
+                            40.0
                         })
                     .max(140.0);
                     let response = ui
@@ -4479,11 +4445,8 @@ impl DiffViewerApp {
                 if !self.settings_search.trim().is_empty() {
                     ui.add_space(4.0);
                     if matches.is_empty() {
-                        ui.horizontal(|ui| {
-                            icon_label_large_colored(ui, Icon::Search, palette.text);
-                            ui.label(RichText::new("No settings match").color(palette.muted))
-                                .on_hover_text("No setting matches this search");
-                        });
+                        ui.label(RichText::new("No settings match").color(palette.muted))
+                            .on_hover_text("No setting matches this search");
                     } else {
                         egui::ScrollArea::vertical()
                             .id_salt("settings_search_results")
@@ -4494,7 +4457,6 @@ impl DiffViewerApp {
                                         if settings_nav_button(
                                             ui,
                                             &palette,
-                                            entry.icon,
                                             &entry.label,
                                             self.settings_highlight == Some(entry.id),
                                             (dialog_width - 120.0).max(180.0),
@@ -4527,7 +4489,6 @@ impl DiffViewerApp {
                             if settings_nav_button(
                                 ui,
                                 &palette,
-                                tab.icon(),
                                 tab.label(),
                                 self.settings_tab == tab,
                                 nav_width,
@@ -4544,8 +4505,7 @@ impl DiffViewerApp {
                     });
                     ui.separator();
                     // Aligned label column for every settings row.
-                    let label_col = |ui: &mut egui::Ui, icon: Icon, label: &str| {
-                        icon_label_large_colored(ui, icon, palette.text);
+                    let label_col = |ui: &mut egui::Ui, label: &str| {
                         ui.add_sized(
                             [label_width, 32.0],
                             egui::Label::new(RichText::new(label).strong()),
@@ -4581,7 +4541,7 @@ impl DiffViewerApp {
                                 SettingsTab::Appearance => {
                                     row_frame(SettingsRowId::Theme).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Appearance, "Theme");
+                                            label_col(ui, "Theme");
                                             for (pref, icon, label, tooltip) in [
                                                 (
                                                     ThemePref::Light,
@@ -4618,60 +4578,33 @@ impl DiffViewerApp {
                                 SettingsTab::Diff => {
                                     row_frame(SettingsRowId::ViewMode).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::ViewMode, "View mode");
-                                            icon_label_large_colored(
+                                            label_col(ui, "View mode");
+                                            if settings_dropdown(
                                                 ui,
+                                                &palette,
+                                                190.0,
                                                 match self.view_mode {
-                                                    ViewMode::Unified => Icon::Unified,
-                                                    ViewMode::Split => Icon::Split,
-                                                },
-                                                palette.text,
-                                            );
-                                            let before = self.view_mode;
-                                            egui::ComboBox::from_id_salt("settings_view_mode")
-                                                .selected_text(match self.view_mode {
                                                     ViewMode::Unified => "Unified",
                                                     ViewMode::Split => "Side-by-side",
-                                                })
-                                                .width(170.0)
-                                                .show_ui(ui, |ui| {
-                                                    for (mode, icon, label, tooltip) in [
-                                                        (
-                                                            ViewMode::Unified,
-                                                            Icon::Unified,
-                                                            "Unified",
-                                                            "One column: removals and additions \
-                                                             together (U)",
-                                                        ),
-                                                        (
-                                                            ViewMode::Split,
-                                                            Icon::Split,
-                                                            "Side-by-side",
-                                                            "Two panels: base left, head right; \
-                                                             drag the divider to resize (S)",
-                                                        ),
-                                                    ] {
-                                                        ui.horizontal(|ui| {
-                                                            icon_label_large_colored(
-                                                                ui,
-                                                                icon,
-                                                                palette.text,
-                                                            );
-                                                            ui.selectable_value(
-                                                                &mut self.view_mode,
-                                                                mode,
-                                                                label,
-                                                            )
-                                                            .on_hover_text(tooltip);
-                                                        });
-                                                    }
-                                                })
-                                                .response
-                                                .on_hover_text(
-                                                    "View mode: Unified (one column, U) or \
-                                                     Side-by-side (two panels, S)",
-                                                );
-                                            if self.view_mode != before {
+                                                },
+                                                "View mode: Unified (one column, U) or \
+                                                 Side-by-side (two panels, S)",
+                                                &[
+                                                    (
+                                                        ViewMode::Unified,
+                                                        "Unified",
+                                                        "One column: removals and additions \
+                                                         together (U)",
+                                                    ),
+                                                    (
+                                                        ViewMode::Split,
+                                                        "Side-by-side",
+                                                        "Two panels: base left, head right; \
+                                                         drag the divider to resize (S)",
+                                                    ),
+                                                ],
+                                                &mut self.view_mode,
+                                            ) {
                                                 prefs_changed = true;
                                             }
                                         });
@@ -4679,50 +4612,55 @@ impl DiffViewerApp {
                                     ui.add_space(4.0);
                                     row_frame(SettingsRowId::ContextLines).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::ContextLines, "Context lines");
-                                            icon_label_large_colored(
+                                            label_col(ui, "Context lines");
+                                            if settings_dropdown(
                                                 ui,
-                                                Icon::ContextLines,
-                                                palette.text,
-                                            );
-                                            let before = self.context_lines;
-                                            egui::ComboBox::from_id_salt("settings_context_lines")
-                                                .selected_text(format!(
-                                                    "{} lines",
-                                                    self.context_lines
-                                                ))
-                                                .width(130.0)
-                                                .show_ui(ui, |ui| {
-                                                    for n in [3u32, 10, 25] {
-                                                        ui.horizontal(|ui| {
-                                                            icon_label_large_colored(
-                                                                ui,
-                                                                Icon::ContextLines,
-                                                                palette.text,
-                                                            );
-                                                            ui.selectable_value(
-                                                                &mut self.context_lines,
-                                                                n,
-                                                                format!("{n} lines"),
-                                                            )
-                                                            .on_hover_text(format!(
-                                                                "Show {n} unchanged context lines \
-                                                                 around each change, for every \
-                                                                 provider (GitHub/GitLab fetch \
-                                                                 file contents once and cache \
-                                                                 them; sample/patch diffs are \
-                                                                 limited to the context in the \
-                                                                 patch)"
-                                                            ));
-                                                        });
-                                                    }
-                                                })
-                                                .response
-                                                .on_hover_text(
-                                                    "Context lines: unchanged lines shown \
-                                                     around each change (3, 10 or 25)",
-                                                );
-                                            if self.context_lines != before {
+                                                &palette,
+                                                150.0,
+                                                match self.context_lines {
+                                                    10 => "10 lines",
+                                                    25 => "25 lines",
+                                                    _ => "3 lines",
+                                                },
+                                                "Context lines: unchanged lines shown \
+                                                 around each change (3, 10 or 25)",
+                                                &[
+                                                    (
+                                                        3u32,
+                                                        "3 lines",
+                                                        "Show 3 unchanged context lines \
+                                                         around each change, for every \
+                                                         provider (GitHub/GitLab fetch \
+                                                         file contents once and cache \
+                                                         them; sample/patch diffs are \
+                                                         limited to the context in the \
+                                                         patch)",
+                                                    ),
+                                                    (
+                                                        10u32,
+                                                        "10 lines",
+                                                        "Show 10 unchanged context lines \
+                                                         around each change, for every \
+                                                         provider (GitHub/GitLab fetch \
+                                                         file contents once and cache \
+                                                         them; sample/patch diffs are \
+                                                         limited to the context in the \
+                                                         patch)",
+                                                    ),
+                                                    (
+                                                        25u32,
+                                                        "25 lines",
+                                                        "Show 25 unchanged context lines \
+                                                         around each change, for every \
+                                                         provider (GitHub/GitLab fetch \
+                                                         file contents once and cache \
+                                                         them; sample/patch diffs are \
+                                                         limited to the context in the \
+                                                         patch)",
+                                                    ),
+                                                ],
+                                                &mut self.context_lines,
+                                            ) {
                                                 diff_settings_changed = true;
                                             }
                                         });
@@ -4730,66 +4668,38 @@ impl DiffViewerApp {
                                     ui.add_space(4.0);
                                     row_frame(SettingsRowId::HideWhitespace).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Whitespace, "Whitespace");
-                                            icon_label_large_colored(
+                                            label_col(ui, "Whitespace");
+                                            if settings_dropdown(
                                                 ui,
+                                                &palette,
+                                                210.0,
                                                 if self.ignore_whitespace {
-                                                    Icon::EyeOff
-                                                } else {
-                                                    Icon::Whitespace
-                                                },
-                                                palette.text,
-                                            );
-                                            let before = self.ignore_whitespace;
-                                            egui::ComboBox::from_id_salt("settings_whitespace")
-                                                .selected_text(if self.ignore_whitespace {
                                                     "Hide whitespace"
                                                 } else {
                                                     "Show whitespace"
-                                                })
-                                                .width(190.0)
-                                                .show_ui(ui, |ui| {
-                                                    for (hide, icon, label, tooltip) in [
-                                                        (
-                                                            true,
-                                                            Icon::EyeOff,
-                                                            "Hide whitespace",
-                                                            "Hide whitespace-only changes for \
-                                                             every provider, like git diff \
-                                                             -w: whitespace-only files are \
-                                                             hidden and +/- counts are \
-                                                             recomputed",
-                                                        ),
-                                                        (
-                                                            false,
-                                                            Icon::Whitespace,
-                                                            "Show whitespace",
-                                                            "Show whitespace-only changes \
-                                                             like any other change",
-                                                        ),
-                                                    ] {
-                                                        ui.horizontal(|ui| {
-                                                            icon_label_large_colored(
-                                                                ui,
-                                                                icon,
-                                                                palette.text,
-                                                            );
-                                                            ui.selectable_value(
-                                                                &mut self.ignore_whitespace,
-                                                                hide,
-                                                                label,
-                                                            )
-                                                            .on_hover_text(tooltip);
-                                                        });
-                                                    }
-                                                })
-                                                .response
-                                                .on_hover_text(
-                                                    "Whitespace: hide whitespace-only \
-                                                     changes (like git diff -w) or show \
-                                                     them",
-                                                );
-                                            if self.ignore_whitespace != before {
+                                                },
+                                                "Whitespace: hide whitespace-only \
+                                                 changes (like git diff -w) or show \
+                                                 them",
+                                                &[
+                                                    (
+                                                        true,
+                                                        "Hide whitespace",
+                                                        "Hide whitespace-only changes for \
+                                                         every provider, like git diff \
+                                                         -w: whitespace-only files are \
+                                                         hidden and +/- counts are \
+                                                         recomputed",
+                                                    ),
+                                                    (
+                                                        false,
+                                                        "Show whitespace",
+                                                        "Show whitespace-only changes \
+                                                         like any other change",
+                                                    ),
+                                                ],
+                                                &mut self.ignore_whitespace,
+                                            ) {
                                                 diff_settings_changed = true;
                                             }
                                         });
@@ -4797,73 +4707,44 @@ impl DiffViewerApp {
                                     ui.add_space(4.0);
                                     row_frame(SettingsRowId::HideViewed).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
-                                            label_col(ui, Icon::Eye, "Viewed files");
-                                            icon_label_large_colored(
+                                            label_col(ui, "Viewed files");
+                                            if settings_dropdown(
                                                 ui,
+                                                &palette,
+                                                210.0,
                                                 if self.hide_viewed {
-                                                    Icon::EyeOff
-                                                } else {
-                                                    Icon::Eye
-                                                },
-                                                palette.text,
-                                            );
-                                            let before = self.hide_viewed;
-                                            egui::ComboBox::from_id_salt("settings_viewed_files")
-                                                .selected_text(if self.hide_viewed {
                                                     "Hide viewed files"
                                                 } else {
                                                     "Show viewed files"
-                                                })
-                                                .width(190.0)
-                                                .show_ui(ui, |ui| {
-                                                    for (hide, icon, label, tooltip) in [
-                                                        (
-                                                            true,
-                                                            Icon::EyeOff,
-                                                            "Hide viewed files",
-                                                            "Hide files you marked as viewed \
-                                                             with the eye button",
-                                                        ),
-                                                        (
-                                                            false,
-                                                            Icon::Eye,
-                                                            "Show viewed files",
-                                                            "Show files you marked as viewed \
-                                                             with the eye button",
-                                                        ),
-                                                    ] {
-                                                        ui.horizontal(|ui| {
-                                                            icon_label_large_colored(
-                                                                ui,
-                                                                icon,
-                                                                palette.text,
-                                                            );
-                                                            ui.selectable_value(
-                                                                &mut self.hide_viewed,
-                                                                hide,
-                                                                label,
-                                                            )
-                                                            .on_hover_text(tooltip);
-                                                        });
-                                                    }
-                                                })
-                                                .response
-                                                .on_hover_text(
-                                                    "Viewed files: hide or show files \
-                                                     marked as viewed with the eye \
-                                                     button",
-                                                );
-                                            if self.hide_viewed != before {
+                                                },
+                                                "Viewed files: hide or show files \
+                                                 marked as viewed with the eye \
+                                                 button",
+                                                &[
+                                                    (
+                                                        true,
+                                                        "Hide viewed files",
+                                                        "Hide files you marked as viewed \
+                                                         with the eye button",
+                                                    ),
+                                                    (
+                                                        false,
+                                                        "Show viewed files",
+                                                        "Show files you marked as viewed \
+                                                         with the eye button",
+                                                    ),
+                                                ],
+                                                &mut self.hide_viewed,
+                                            ) {
                                                 prefs_changed = true;
                                             }
                                         });
                                     });
                                 }
                                 SettingsTab::Shortcuts => {
-                                    for (i, (keys, action, icon)) in SHORTCUTS.iter().enumerate() {
+                                    for (i, (keys, action)) in SHORTCUTS.iter().enumerate() {
                                         row_frame(SettingsRowId::Shortcut(i)).show(ui, |ui| {
                                             ui.horizontal_wrapped(|ui| {
-                                                icon_label_large_colored(ui, *icon, palette.text);
                                                 ui.add_sized([104.0, 28.0], |ui: &mut egui::Ui| {
                                                     kbd_chip(ui, &palette, keys)
                                                 });
@@ -7876,10 +7757,8 @@ enum Icon {
     Sun,
     Moon,
     Monitor,
-    Keyboard,
     Close,
     Split,
-    Unified,
     Search,
     Files,
     Sample,
@@ -7893,17 +7772,6 @@ enum Icon {
     Triangle,
     Cloud,
     Dots,
-    EyeOff,
-    Eye,
-    Whitespace,
-    /// Half-dark contrast circle (Settings > Appearance).
-    Appearance,
-    /// Plus/minus diff rows (Settings > Diff category).
-    DiffPlusMinus,
-    /// Split-columns layout (Settings > Diff > View mode).
-    ViewMode,
-    /// Lines with expand arrows (Settings > Diff > Context lines).
-    ContextLines,
     Branch,
     Key,
     Back,
@@ -7994,24 +7862,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.line_segment([Pos2::new(c.x, b - 3.0), Pos2::new(c.x, b)], st);
             painter.line_segment([Pos2::new(c.x - 3.5, b), Pos2::new(c.x + 3.5, b)], st);
         }
-        Icon::Keyboard => {
-            painter.rect_stroke(
-                Rect::from_min_max(Pos2::new(l - 1.0, t + 2.0), Pos2::new(r + 1.0, b - 2.0)),
-                2.0,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            for dx in [-4.0f32, 0.0, 4.0] {
-                painter.circle_filled(Pos2::new(c.x + dx, c.y - 1.5), 1.1, color);
-            }
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 3.5, c.y + 2.5),
-                    Pos2::new(c.x + 3.5, c.y + 2.5),
-                ],
-                st,
-            );
-        }
         Icon::Close => {
             painter.line_segment(
                 [Pos2::new(l + 1.0, t + 1.0), Pos2::new(r - 1.0, b - 1.0)],
@@ -8030,22 +7880,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 egui::StrokeKind::Inside,
             );
             painter.line_segment([Pos2::new(c.x, t), Pos2::new(c.x, b)], st);
-        }
-        Icon::Unified => {
-            painter.rect_stroke(
-                Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b)),
-                2.0,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment(
-                [Pos2::new(l + 2.0, c.y - 2.0), Pos2::new(r - 2.0, c.y - 2.0)],
-                st,
-            );
-            painter.line_segment(
-                [Pos2::new(l + 2.0, c.y + 2.0), Pos2::new(r - 4.0, c.y + 2.0)],
-                st,
-            );
         }
         Icon::Search => {
             painter.circle_stroke(Pos2::new(c.x - 1.5, c.y - 1.5), 4.5, st);
@@ -8153,93 +7987,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             for dx in [-5.0f32, 0.0, 5.0] {
                 painter.circle_filled(Pos2::new(c.x + dx, c.y), 1.6, color);
             }
-        }
-        Icon::EyeOff => {
-            painter.circle_stroke(c, 5.5, st);
-            painter.line_segment([Pos2::new(l, b), Pos2::new(r, t)], st);
-        }
-        Icon::Eye => {
-            // Almond outline (two arcs) with a filled pupil.
-            let mut outline = Vec::new();
-            for i in 0..=12 {
-                let x = l + (r - l) * i as f32 / 12.0;
-                let y = c.y - 4.5 * (std::f32::consts::PI * i as f32 / 12.0).sin();
-                outline.push(Pos2::new(x, y));
-            }
-            for i in (0..=12).rev() {
-                let x = l + (r - l) * i as f32 / 12.0;
-                let y = c.y + 4.5 * (std::f32::consts::PI * i as f32 / 12.0).sin();
-                outline.push(Pos2::new(x, y));
-            }
-            painter.add(egui::Shape::closed_line(outline, st));
-            painter.circle_filled(c, 2.4, color);
-        }
-        Icon::Whitespace => {
-            // The space symbol: a low bar with upturned ends, plus
-            // dots for the spaces themselves.
-            let y = b - 1.5;
-            painter.line_segment([Pos2::new(l, t + 3.0), Pos2::new(l, y)], st);
-            painter.line_segment([Pos2::new(l, y), Pos2::new(r, y)], st);
-            painter.line_segment([Pos2::new(r, y), Pos2::new(r, t + 3.0)], st);
-            for dx in [-3.5f32, 0.0, 3.5] {
-                painter.circle_filled(Pos2::new(c.x + dx, c.y - 2.0), 1.4, color);
-            }
-        }
-        Icon::Appearance => {
-            // Half-dark contrast circle.
-            painter.circle_stroke(c, 6.0, st);
-            let mut half = Vec::new();
-            for i in 0..=12 {
-                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 12.0;
-                half.push(c + Vec2::new(a.cos(), a.sin()) * 6.0);
-            }
-            painter.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
-        }
-        Icon::DiffPlusMinus => {
-            // A "+" row over a "-" row, each with its diff line.
-            painter.line_segment(
-                [Pos2::new(l + 1.0, c.y - 3.5), Pos2::new(l + 5.0, c.y - 3.5)],
-                st,
-            );
-            painter.line_segment(
-                [Pos2::new(l + 3.0, c.y - 5.5), Pos2::new(l + 3.0, c.y - 1.5)],
-                st,
-            );
-            painter.line_segment([Pos2::new(l + 7.0, c.y - 3.5), Pos2::new(r, c.y - 3.5)], st);
-            painter.line_segment(
-                [Pos2::new(l + 1.0, c.y + 3.5), Pos2::new(l + 5.0, c.y + 3.5)],
-                st,
-            );
-            painter.line_segment(
-                [Pos2::new(l + 7.0, c.y + 3.5), Pos2::new(r - 2.0, c.y + 3.5)],
-                st,
-            );
-        }
-        Icon::ViewMode => {
-            // Split-columns layout: frame, divider, lines per column.
-            painter.rect_stroke(
-                Rect::from_min_max(Pos2::new(l, t), Pos2::new(r, b)),
-                2.0,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment([Pos2::new(c.x, t), Pos2::new(c.x, b)], st);
-            for y in [c.y - 3.5, c.y, c.y + 3.5] {
-                painter.line_segment([Pos2::new(l + 2.0, y), Pos2::new(c.x - 2.0, y)], st);
-                painter.line_segment([Pos2::new(c.x + 2.0, y), Pos2::new(r - 2.0, y)], st);
-            }
-        }
-        Icon::ContextLines => {
-            // Lines with up/down expand arrows on the right.
-            for (i, w) in [9.0f32, 11.0, 9.0].iter().enumerate() {
-                let y = c.y - 4.5 + i as f32 * 4.5;
-                painter.line_segment([Pos2::new(l, y), Pos2::new(l + w, y)], st);
-            }
-            painter.line_segment([Pos2::new(r - 1.0, t), Pos2::new(r - 1.0, b)], st);
-            painter.line_segment([Pos2::new(r - 3.5, t + 2.5), Pos2::new(r - 1.0, t)], st);
-            painter.line_segment([Pos2::new(r + 1.5, t + 2.5), Pos2::new(r - 1.0, t)], st);
-            painter.line_segment([Pos2::new(r - 3.5, b - 2.5), Pos2::new(r - 1.0, b)], st);
-            painter.line_segment([Pos2::new(r + 1.5, b - 2.5), Pos2::new(r - 1.0, b)], st);
         }
         Icon::Branch => {
             // Git branch: trunk with two commits, fork to a third.
@@ -8408,7 +8155,7 @@ fn icon_button(
     label: &str,
     selected: bool,
 ) -> egui::Response {
-    icon_button_full(ui, palette, icon, label, selected, true, false, None, false)
+    icon_button_full(ui, palette, icon, label, selected, true, false, None)
 }
 
 /// Theme choice button (Settings > Appearance): taller than a
@@ -8569,251 +8316,6 @@ fn draw_theme_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color
     }
 }
 
-/// Large (~24px), bold, meaningful Settings icons, Octicon
-/// quality: Appearance is a half-dark contrast circle, Diff is
-/// plus/minus diff rows, Shortcuts is a keyboard with keys and a
-/// spacebar, View mode is a split-columns layout, Context lines
-/// is lines with up/down expand arrows, Whitespace is the space
-/// symbol (low bar with upturned ends) under three dots, Viewed
-/// files is a wide eye with a filled pupil (eye-off adds a bold
-/// slash). Drawn with thick strokes/fills in full-strength
-/// `color` (white on the selected accent fill), so every icon
-/// stays high-contrast in light and dark themes. Icons without
-/// a dedicated large design fall back to the 16px set.
-fn draw_settings_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
-    let c = rect.center();
-    let s = rect.width().min(rect.height()) / 24.0;
-    let st = Stroke::new(2.6 * s, color);
-    let bold = Stroke::new(3.0 * s, color);
-    // Thick line with round caps.
-    let line = |painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke| {
-        painter.line_segment([a, b], stroke);
-        painter.circle_filled(a, stroke.width / 2.0, color);
-        painter.circle_filled(b, stroke.width / 2.0, color);
-    };
-    let pt = |dx: f32, dy: f32| Pos2::new(c.x + dx * s, c.y + dy * s);
-    match icon {
-        Icon::Appearance => {
-            // Half-dark contrast circle: outlined disc, right
-            // half filled (light vs dark at a glance).
-            let mut half = Vec::new();
-            for i in 0..=24 {
-                let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / 24.0;
-                half.push(c + Vec2::new(a.cos(), a.sin()) * 9.0 * s);
-            }
-            painter.add(egui::Shape::convex_polygon(half, color, Stroke::NONE));
-            painter.circle_stroke(c, 9.0 * s, bold);
-        }
-        Icon::DiffPlusMinus => {
-            // "+" row over "-" row, each with its diff line.
-            line(painter, pt(-10.5, -5.0), pt(-4.5, -5.0), bold);
-            line(painter, pt(-7.5, -8.0), pt(-7.5, -2.0), bold);
-            line(painter, pt(-1.0, -5.0), pt(10.5, -5.0), bold);
-            line(painter, pt(-10.5, 5.0), pt(-4.5, 5.0), bold);
-            line(painter, pt(-1.0, 5.0), pt(7.5, 5.0), bold);
-        }
-        Icon::Keyboard => {
-            // Wide keyboard: rounded frame, two rows of keys and
-            // a long spacebar.
-            painter.rect_stroke(
-                Rect::from_min_max(pt(-11.0, -8.0), pt(11.0, 8.0)),
-                3.0 * s,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            for dx in [-7.0f32, -2.33, 2.33, 7.0] {
-                painter.rect_filled(
-                    Rect::from_min_max(pt(dx - 1.5, -4.6), pt(dx + 1.5, -1.6)),
-                    1.0 * s,
-                    color,
-                );
-            }
-            for dx in [-7.0f32, 7.0] {
-                painter.rect_filled(
-                    Rect::from_min_max(pt(dx - 1.5, 1.6), pt(dx + 1.5, 4.6)),
-                    1.0 * s,
-                    color,
-                );
-            }
-            painter.rect_filled(
-                Rect::from_min_max(pt(-4.0, 1.6), pt(4.0, 4.6)),
-                1.0 * s,
-                color,
-            );
-        }
-        Icon::ViewMode | Icon::Split => {
-            // Split-columns layout: frame, centre divider and
-            // text lines in both columns.
-            painter.rect_stroke(
-                Rect::from_min_max(pt(-10.5, -9.0), pt(10.5, 9.0)),
-                2.5 * s,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            painter.line_segment([pt(0.0, -9.0), pt(0.0, 9.0)], st);
-            for dy in [-4.5f32, 0.0, 4.5] {
-                line(
-                    painter,
-                    pt(-7.0, dy),
-                    pt(-3.0, dy),
-                    Stroke::new(2.4 * s, color),
-                );
-                line(
-                    painter,
-                    pt(3.0, dy),
-                    pt(7.0, dy),
-                    Stroke::new(2.4 * s, color),
-                );
-            }
-        }
-        Icon::Unified => {
-            // One column: frame with full-width lines.
-            painter.rect_stroke(
-                Rect::from_min_max(pt(-10.5, -9.0), pt(10.5, 9.0)),
-                2.5 * s,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            for (dy, end) in [(-4.5f32, 7.5f32), (0.0, 4.5), (4.5, 7.5)] {
-                line(
-                    painter,
-                    pt(-7.5, dy),
-                    pt(end, dy),
-                    Stroke::new(2.4 * s, color),
-                );
-            }
-        }
-        Icon::ContextLines => {
-            // Three lines (the middle one longest) with up/down
-            // expand arrows on the right: more context around
-            // the change.
-            for (dy, end) in [(-6.0f32, 2.0f32), (0.0, 5.0), (6.0, 2.0)] {
-                line(painter, pt(-10.5, dy), pt(end, dy), bold);
-            }
-            line(painter, pt(8.3, -7.5), pt(8.3, 7.5), st);
-            line(painter, pt(5.6, -4.8), pt(8.3, -8.3), st);
-            line(painter, pt(10.8, -4.8), pt(8.3, -8.3), st);
-            line(painter, pt(5.6, 4.8), pt(8.3, 8.3), st);
-            line(painter, pt(10.8, 4.8), pt(8.3, 8.3), st);
-        }
-        Icon::Whitespace => {
-            // Space symbol: three dots over a low bar with
-            // upturned ends.
-            for dx in [-6.0f32, 0.0, 6.0] {
-                painter.circle_filled(pt(dx, -5.5), 2.1 * s, color);
-            }
-            line(painter, pt(-9.5, -0.5), pt(-9.5, 8.0), bold);
-            line(painter, pt(-9.5, 8.0), pt(9.5, 8.0), bold);
-            line(painter, pt(9.5, 8.0), pt(9.5, -0.5), bold);
-        }
-        Icon::Eye | Icon::EyeOff => {
-            // Wide almond eye with a filled pupil; eye-off adds
-            // a bold diagonal slash.
-            let mut outline = Vec::new();
-            for i in 0..=24 {
-                let x = -11.0 + 22.0 * i as f32 / 24.0;
-                let y = -6.8 * (std::f32::consts::PI * i as f32 / 24.0).sin();
-                outline.push(pt(x, y));
-            }
-            for i in (0..=24).rev() {
-                let x = -11.0 + 22.0 * i as f32 / 24.0;
-                let y = 6.8 * (std::f32::consts::PI * i as f32 / 24.0).sin();
-                outline.push(pt(x, y));
-            }
-            painter.add(egui::Shape::closed_line(outline, st));
-            painter.circle_filled(c, 3.4 * s, color);
-            if icon == Icon::EyeOff {
-                line(painter, pt(-10.0, 9.0), pt(10.0, -9.0), bold);
-            }
-        }
-        Icon::Sun | Icon::Moon | Icon::Monitor => draw_theme_icon(painter, rect, icon, color),
-        Icon::Gear => {
-            painter.circle_stroke(c, 4.0 * s, st);
-            for i in 0..8 {
-                let a = std::f32::consts::TAU * i as f32 / 8.0;
-                let d = Vec2::new(a.cos(), a.sin());
-                line(painter, c + d * 6.0 * s, c + d * 9.5 * s, bold);
-            }
-        }
-        Icon::Search => {
-            painter.circle_stroke(pt(-2.0, -2.0), 6.8 * s, bold);
-            line(
-                painter,
-                pt(3.0, 3.0),
-                pt(9.5, 9.5),
-                Stroke::new(3.4 * s, color),
-            );
-        }
-        Icon::Prev => {
-            line(painter, pt(4.0, -8.0), pt(-4.5, 0.0), bold);
-            line(painter, pt(-4.5, 0.0), pt(4.0, 8.0), bold);
-        }
-        Icon::Next => {
-            line(painter, pt(-4.0, -8.0), pt(4.5, 0.0), bold);
-            line(painter, pt(4.5, 0.0), pt(-4.0, 8.0), bold);
-        }
-        Icon::Play => {
-            painter.add(egui::Shape::convex_polygon(
-                vec![pt(-6.0, -9.0), pt(9.0, 0.0), pt(-6.0, 9.0)],
-                color,
-                Stroke::NONE,
-            ));
-        }
-        Icon::Close => {
-            line(painter, pt(-7.0, -7.0), pt(7.0, 7.0), bold);
-            line(painter, pt(7.0, -7.0), pt(-7.0, 7.0), bold);
-        }
-        Icon::Copy => {
-            painter.rect_stroke(
-                Rect::from_min_max(pt(-3.0, -3.0), pt(9.0, 9.0)),
-                2.0 * s,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            line(painter, pt(-9.0, 3.0), pt(-9.0, -9.0), st);
-            line(painter, pt(-9.0, -9.0), pt(3.0, -9.0), st);
-        }
-        Icon::Branch => {
-            line(painter, pt(-6.0, -8.0), pt(-6.0, 8.0), st);
-            line(painter, pt(-6.0, 0.0), pt(6.0, -4.0), st);
-            line(painter, pt(6.0, -4.0), pt(6.0, -8.0), st);
-            for pos in [pt(-6.0, -8.0), pt(-6.0, 8.0), pt(6.0, -8.0)] {
-                painter.circle_filled(pos, 3.0 * s, color);
-            }
-        }
-        Icon::Page => {
-            painter.rect_stroke(
-                Rect::from_min_max(pt(-7.5, -9.5), pt(7.5, 9.5)),
-                2.0 * s,
-                st,
-                egui::StrokeKind::Inside,
-            );
-            for dy in [-3.5f32, 1.5] {
-                line(
-                    painter,
-                    pt(-4.0, dy),
-                    pt(4.0, dy),
-                    Stroke::new(2.4 * s, color),
-                );
-            }
-        }
-        _ => draw_icon(painter, rect, icon, color),
-    }
-}
-
-/// Standalone large (~24px) Settings icon in a 28x32 slot, in
-/// full-strength color (row labels, dropdown values/options,
-/// shortcut rows).
-fn icon_label_large_colored(ui: &mut egui::Ui, icon: Icon, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(28.0, 32.0), Sense::hover());
-    draw_settings_icon(
-        &ui.painter_at(rect),
-        Rect::from_center_size(rect.center(), Vec2::splat(24.0)),
-        icon,
-        color,
-    );
-}
-
 /// Icon + label button that can be disabled. A disabled button keeps
 /// hover sensing (not click), so its tooltip still explains why it
 /// is unavailable, and it renders muted in both themes.
@@ -8825,9 +8327,7 @@ fn icon_button_enabled(
     selected: bool,
     enabled: bool,
 ) -> egui::Response {
-    icon_button_full(
-        ui, palette, icon, label, selected, enabled, false, None, false,
-    )
+    icon_button_full(ui, palette, icon, label, selected, enabled, false, None)
 }
 
 /// The one visually primary action (Compare): accent fill, white
@@ -8840,30 +8340,225 @@ fn primary_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    icon_button_full(ui, palette, icon, label, false, enabled, true, None, false)
+    icon_button_full(ui, palette, icon, label, false, enabled, true, None)
 }
 
-/// Full-width icon + label row of the Settings left sidebar list;
-/// the selected category is highlighted like a selected button.
+/// Full-width text-only row of the Settings left sidebar list
+/// (also used for search results); the selected category/result
+/// is highlighted like a selected button.
 fn settings_nav_button(
     ui: &mut egui::Ui,
     palette: &Palette,
-    icon: Icon,
     label: &str,
     selected: bool,
     width: f32,
 ) -> egui::Response {
-    icon_button_full(
-        ui,
-        palette,
-        icon,
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    let (fill, fg, border) = if selected {
+        (palette.primary_bg, Color32::WHITE, palette.primary_bg)
+    } else if response.hovered() {
+        (palette.border, palette.text, palette.border)
+    } else {
+        (palette.panel_bg, palette.text, palette.border)
+    };
+    painter.rect(
+        rect,
+        6.0,
+        fill,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            7.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    painter.text(
+        Pos2::new(rect.min.x + 14.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
         label,
-        selected,
-        true,
-        false,
-        Some(width),
-        true,
-    )
+        FontId::proportional(15.0),
+        fg,
+    );
+    response
+}
+
+/// Blend two colors (`t` = 0 gives `a`, 1 gives `b`).
+fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let mix = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
+}
+
+/// Polished GitHub Primer-style chevron for the Settings
+/// dropdowns: a smooth 12x7px chevron-down (flipped up while the
+/// popup is open) drawn as two thick strokes with round caps and
+/// a round join at the vertex, centered in `center`.
+fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, open: bool) {
+    let dir = if open { -1.0 } else { 1.0 };
+    let left = Pos2::new(center.x - 6.0, center.y - 3.5 * dir);
+    let vertex = Pos2::new(center.x, center.y + 3.5 * dir);
+    let right = Pos2::new(center.x + 6.0, center.y - 3.5 * dir);
+    let stroke = Stroke::new(2.2, color);
+    painter.line_segment([left, vertex], stroke);
+    painter.line_segment([vertex, right], stroke);
+    for point in [left, vertex, right] {
+        painter.circle_filled(point, 1.1, color);
+    }
+}
+
+/// One text-only row of an open Settings dropdown popup: the
+/// selected option is highlighted (selection fill),
+/// hover is a subtle fill; no icons.
+fn settings_dropdown_item(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = ui.available_width().max(120.0);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    if selected {
+        painter.rect_filled(rect, 6.0, palette.selection_bg);
+    } else if response.hovered() {
+        painter.rect_filled(rect, 6.0, palette.border);
+    }
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.shrink(1.0),
+            6.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Inside,
+        );
+    }
+    painter.text(
+        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        palette.text,
+    );
+    response
+}
+
+/// Custom GitHub-style dropdown for Settings > Diff (egui's
+/// ComboBox draws its own small chevron and cannot do this
+/// layout): value text on the left, a subtle right-side segment
+/// separated by a divider holding a polished chevron-down
+/// (flipped up while open, accent border while open). The popup
+/// lists text-only options, the selected one highlighted.
+/// Keyboard: Tab/arrows move focus, Space/Enter opens and
+/// selects, Esc closes (egui popup behavior). Returns true when
+/// the value changed.
+fn settings_dropdown<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    width: f32,
+    current: &str,
+    tooltip: &str,
+    options: &[(T, &str, &str)],
+    value: &mut T,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    // The popup toggles on this frame's click (pointer or
+    // Space/Enter on the focused field), so the drawn open state
+    // is the stored state flipped by a click.
+    let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("popup")) != response.clicked();
+    let painter = ui.painter_at(rect);
+    let fill = if response.hovered() && !open {
+        blend_color(palette.panel_bg, palette.border, 0.35)
+    } else {
+        palette.panel_bg
+    };
+    painter.rect_filled(rect, 6.0, fill);
+    // Subtle right-side segment with a divider, holding the
+    // chevron at the right edge of the field.
+    let segment_width = 34.0;
+    let segment = Rect::from_min_max(Pos2::new(rect.max.x - segment_width, rect.min.y), rect.max);
+    painter.rect_filled(
+        segment,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 6,
+            sw: 0,
+            se: 6,
+        },
+        blend_color(
+            palette.panel_bg,
+            palette.border,
+            if open || response.hovered() {
+                0.7
+            } else {
+                0.45
+            },
+        ),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(segment.min.x, rect.min.y + 1.0),
+            Pos2::new(segment.min.x, rect.max.y - 1.0),
+        ],
+        Stroke::new(1.0, palette.border),
+    );
+    // Outer border last, so the segment fill does not cover it.
+    painter.rect_stroke(
+        rect,
+        6.0,
+        Stroke::new(
+            if open { 1.5 } else { 1.0 },
+            if open { palette.accent } else { palette.border },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    draw_dropdown_chevron(
+        &painter,
+        segment.center(),
+        if open || response.hovered() {
+            palette.text
+        } else {
+            blend_color(palette.muted, palette.text, 0.45)
+        },
+        open,
+    );
+    painter.text(
+        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        current,
+        FontId::proportional(14.0),
+        palette.text,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            7.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    let response = response.on_hover_text(tooltip);
+    let mut changed = false;
+    egui::Popup::menu(&response)
+        .width(width)
+        .gap(4.0)
+        .show(|ui| {
+            for (option, label, option_tooltip) in options {
+                if settings_dropdown_item(ui, palette, label, *value == *option)
+                    .on_hover_text(*option_tooltip)
+                    .clicked()
+                {
+                    if *value != *option {
+                        *value = *option;
+                        changed = true;
+                    }
+                    ui.close();
+                }
+            }
+        });
+    changed
 }
 
 fn icon_button_full(
@@ -8875,9 +8570,8 @@ fn icon_button_full(
     enabled: bool,
     primary: bool,
     fixed_width: Option<f32>,
-    big: bool,
 ) -> egui::Response {
-    let font = FontId::proportional(if big { 15.0 } else { 14.0 });
+    let font = FontId::proportional(14.0);
     let text_w = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
@@ -8889,8 +8583,7 @@ fn icon_button_full(
     } else {
         Sense::hover()
     };
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(width, if big { 40.0 } else { 28.0 }), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), sense);
     let painter = ui.painter_at(rect);
     let (fill, fg, border) = if !enabled {
         (palette.panel_bg, palette.muted, palette.border)
@@ -8927,30 +8620,17 @@ fn icon_button_full(
             egui::StrokeKind::Outside,
         );
     }
-    if big {
-        // Settings nav/search rows: large meaningful icon.
-        draw_settings_icon(
-            &painter,
-            Rect::from_center_size(
-                Pos2::new(rect.min.x + 20.0, rect.center().y),
-                Vec2::splat(24.0),
-            ),
-            icon,
-            fg,
-        );
-    } else {
-        draw_icon(
-            &painter,
-            Rect::from_center_size(
-                Pos2::new(rect.min.x + 15.0, rect.center().y),
-                Vec2::splat(16.0),
-            ),
-            icon,
-            fg,
-        );
-    }
+    draw_icon(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.min.x + 15.0, rect.center().y),
+            Vec2::splat(16.0),
+        ),
+        icon,
+        fg,
+    );
     painter.text(
-        Pos2::new(rect.min.x + if big { 38.0 } else { 27.0 }, rect.center().y),
+        Pos2::new(rect.min.x + 27.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         font,
@@ -12011,7 +11691,7 @@ mod tests {
 
     #[test]
     fn shortcuts_cover_settings_theme_search_and_copy() {
-        let keys: Vec<&str> = SHORTCUTS.iter().map(|(k, _, _)| *k).collect();
+        let keys: Vec<&str> = SHORTCUTS.iter().map(|(k, _)| *k).collect();
         for expected in [
             "Ctrl+,",
             "T",
@@ -12025,7 +11705,7 @@ mod tests {
         ] {
             assert!(keys.contains(&expected), "{keys:?}");
         }
-        assert!(SHORTCUTS.iter().all(|(_, action, _)| !action.is_empty()));
+        assert!(SHORTCUTS.iter().all(|(_, action)| !action.is_empty()));
     }
 
     #[test]

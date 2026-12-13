@@ -186,30 +186,29 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   pannelli occupano la larghezza visibile e le righe lunghe vengono
   tagliate dentro il proprio pannello.
 - **Settings** (ingranaggio in alto a destra, o Ctrl+,):
-  dialogo modale stile GitHub con **ricerca dei settings** in alto e
-  categorie in un **elenco a sinistra** (**Appearance** cerchio
-  metà scuro, **Diff** righe +/-, **Shortcuts** tastiera con
-  tasti: icone grandi ~24px, in grassetto e ad alto contrasto,
-  +etichetta, categoria selezionata evidenziata,
-  tooltip); a destra il pannello con i settings modificabili della
-  categoria scelta: **Appearance** (tema Light/Dark/System, pulsanti
-  con icone grandi e ben visibili — sole con disco e raggi, luna
-  crescente, monitor — selezionato evidenziato), **Diff**
-  (dropdown **View mode** Unified/Side-by-side, dropdown **Context
-  lines** 3/10/25, dropdown **Whitespace** (Hide/Show whitespace)
-  e dropdown **Viewed files** (Hide/Show viewed files), ogni riga
-  con icona grande ~24px e significativa+etichetta e tooltip:
-  View mode colonne divise, Context lines righe con frecce di
-  espansione, Whitespace simbolo dello spazio con puntini,
-  Viewed files occhio grande), **Shortcuts**
-  (elenco completo, es. `T — Toggles dark/light`, `Ctrl+, — Open
-  Settings`). Scrivendo nella ricerca si salta al primo setting
-  corrispondente in qualsiasi categoria (match evidenziati; click su
-  un risultato o Invio per saltare). Ogni controllo ha icona,
-  etichetta e tooltip, senza testi di aiuto; righe con colonna
-  etichette allineata, opzioni come pulsanti icona+etichetta e
-  larghezza del dialogo adattata alla finestra (elenco più stretto e
-  righe a capo su finestre strette, niente overflow). Le preferenze
+  dialogo modale stile GitHub, **solo testo** (niente icone su
+  titolo, categorie, righe o scorciatoie), con **ricerca dei
+  settings** in alto e categorie in un **elenco a sinistra**
+  (**Appearance**, **Diff**, **Shortcuts**: etichetta di testo,
+  categoria selezionata evidenziata, tooltip); a destra il
+  pannello con i settings modificabili della categoria scelta:
+  **Appearance** (tema Light/Dark/System, pulsanti con icone
+  grandi e ben visibili — sole con disco e raggi, luna crescente,
+  monitor — selezionato evidenziato), **Diff** (dropdown
+  **View mode** Unified/Side-by-side, dropdown **Context lines**
+  3/10/25, dropdown **Whitespace** (Hide/Show whitespace) e
+  dropdown **Viewed files** (Hide/Show viewed files): valore a
+  sinistra e chevron curato stile GitHub Primer in un segmento
+  discreto a destra separato da un divisore, opzioni del popup
+  solo testo con la selezionata evidenziata), **Shortcuts**
+  (elenco completo solo testo, es. `T — Toggles dark/light`,
+  `Ctrl+, — Open Settings`). Scrivendo nella ricerca si salta al
+  primo setting corrispondente in qualsiasi categoria (match
+  evidenziati; click su un risultato o Invio per saltare). Ogni
+  controllo ha etichetta e tooltip, senza testi di aiuto; righe
+  con colonna etichette allineata e larghezza del dialogo
+  adattata alla finestra (elenco più stretto e righe a capo su
+  finestre strette, niente overflow). Le preferenze
   sono persistenti (mai il testo di ricerca) e un avvio CLI/deep link
   le sovrascrive solo se le specifica esplicitamente.
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
@@ -344,7 +343,9 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   (immagini/preview/whole-file) valgono per pochi file alla volta:
   con migliaia di file visibili resta attiva la lista virtualizzata.
 - **Icone e tooltip**: ogni pulsante, dropdown e menu ha un'icona
-  disegnata in GPU (stile Octicons) e un tooltip che spiega cosa fa;
+  disegnata in GPU (stile Octicons) e un tooltip che spiega cosa fa
+  (eccezione: la dialog Settings è solo testo, a parte le icone
+  sole/luna/monitor del tema e il chevron dei dropdown Diff);
   nell'interfaccia non ci sono testi di aiuto, solo etichette
   funzionali. I nomi dei branch non sono ripetuti sopra i pannelli né
   in toolbar: in side-by-side ogni pannello mostra il proprio branch
