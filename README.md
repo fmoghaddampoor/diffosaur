@@ -194,8 +194,9 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   con icone grandi e ben visibili — sole con disco e raggi, luna
   crescente, monitor — selezionato evidenziato), **Diff**
   (dropdown **View mode** Unified/Side-by-side, dropdown **Context
-  lines** 3/10/25, checkbox **Hide whitespace** e **Hide viewed
-  files**, tutti con icona+etichetta e tooltip), **Shortcuts**
+  lines** 3/10/25, dropdown **Whitespace** (Hide/Show whitespace)
+  e dropdown **Viewed files** (Hide/Show viewed files), ogni riga
+  con icona grande e ben visibile+etichetta e tooltip), **Shortcuts**
   (elenco completo, es. `T — Toggles dark/light`, `Ctrl+, — Open
   Settings`). Scrivendo nella ricerca si salta al primo setting
   corrispondente in qualsiasi categoria (match evidenziati; click su
