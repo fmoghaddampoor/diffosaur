@@ -4417,7 +4417,7 @@ impl DiffViewerApp {
             .show(ctx, |ui| {
                 ui.set_width(dialog_width);
                 ui.horizontal(|ui| {
-                    icon_label(ui, &palette, Icon::Gear);
+                    icon_label_colored(ui, Icon::Gear, palette.text);
                     ui.heading("Settings");
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if icon_only_button(ui, &palette, Icon::Close, false)
@@ -4587,14 +4587,9 @@ impl DiffViewerApp {
                                                     ThemePref::Light,
                                                     Icon::Sun,
                                                     "Light",
-                                                    "Light theme (T toggles dark/light)",
+                                                    "Light theme",
                                                 ),
-                                                (
-                                                    ThemePref::Dark,
-                                                    Icon::Moon,
-                                                    "Dark",
-                                                    "Dark theme (T toggles dark/light)",
-                                                ),
+                                                (ThemePref::Dark, Icon::Moon, "Dark", "Dark theme"),
                                                 (
                                                     ThemePref::System,
                                                     Icon::Monitor,
@@ -4617,8 +4612,6 @@ impl DiffViewerApp {
                                                     prefs_changed = true;
                                                 }
                                             }
-                                            kbd_chip(ui, &palette, "T")
-                                                .on_hover_text("T \u{2014} Toggles dark/light");
                                         });
                                     });
                                 }
