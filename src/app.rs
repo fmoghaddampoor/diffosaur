@@ -4155,8 +4155,14 @@ impl DiffViewerApp {
         // dropdown and the gear (Settings) button right-aligned. The
         // provider lives in ONE dropdown (no separate provider button
         // row) and the theme lives in Settings, so the top stays tight.
+        // Every control in this row is 28px tall (tabs, provider
+        // dropdown, gear) on one baseline, 8px apart, inside the
+        // toolbar's 12px side margins — the same margins the
+        // sidebar header strip and the central header strip use,
+        // so the whole top/sidebar/diff frame aligns. The title is
+        // sized to the row instead of the default heading size.
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Diffosaur");
+            ui.label(RichText::new("Diffosaur").size(20.0).strong());
             ui.separator();
             if icon_button(ui, &palette, Icon::Diff, "Diff", self.tab == MainTab::Diff)
                 .on_hover_text("Show the file changes")
@@ -4201,12 +4207,14 @@ impl DiffViewerApp {
                 {
                     self.settings_open = true;
                 }
-                ui.separator();
+                // No separator between provider and gear: they are
+                // one right-aligned group with the same 8px gap as
+                // the Diff/Commits tabs on the left.
                 dropdown(
                     ui,
                     &palette,
                     DropdownConfig::new(184.0)
-                        .height(32.0)
+                        .height(28.0)
                         .leading_icon(self.mode.icon())
                         .checkmark(true),
                     self.mode.label(),
@@ -5438,52 +5446,89 @@ impl DiffViewerApp {
 
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
-        // Header: [Files icon] Files ........ [Tree | chevron] [collapse]
-        // (wraps on a narrow sidebar instead of overlapping).
-        ui.horizontal_wrapped(|ui| {
-            icon_label(ui, &palette, Icon::Files);
-            ui.heading("Files");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Right-to-left: collapse at the far right edge,
-                // grouping dropdown just left of it.
-                if icon_only_button(ui, &palette, Icon::PanelLeftClose, false)
-                    .on_hover_text("Collapse the file list (drag its right edge to resize it)")
-                    .clicked()
-                {
-                    self.sidebar_collapsed = true;
-                    self.persist_layout();
-                }
-                if dropdown(
-                    ui,
-                    &palette,
-                    DropdownConfig::new(100.0)
-                        .height(32.0)
-                        .popup_width(176.0)
-                        .header("File view")
-                        .checkmark(true),
-                    self.sidebar_grouping.label(),
-                    &format!(
-                        "File view: {} \u{2014} choose Tree or Flat",
-                        self.sidebar_grouping.label()
-                    ),
-                    &[
-                        (
-                            SidebarGrouping::Tree,
-                            SidebarGrouping::Tree.label(),
-                            SidebarGrouping::Tree.tooltip(),
-                        ),
-                        (
-                            SidebarGrouping::Flat,
-                            SidebarGrouping::Flat.label(),
-                            SidebarGrouping::Flat.tooltip(),
-                        ),
-                    ],
-                    &mut self.sidebar_grouping,
-                ) {
-                    self.persist_layout();
-                }
+        // Header strip, same system as the central diff header
+        // (panel_header_ui): panel_bg fill, 1px border, 6px vertical
+        // inner margin, 28px controls, so both strips share the same
+        // top edge and baseline (the sidebar and central frames both
+        // use a 12x8 inner margin) and the Files panel reads as part
+        // of the app, not a detached card. Inside: [Files icon] Files
+        // ........ [options dots] [collapse], one row always: on a
+        // narrow sidebar the icon drops out instead of wrapping
+        // under the heading. The dots button shows no Tree/Flat
+        // text; it opens a menu whose "File view" item has a
+        // submenu arrow to Tree / Flat.
+        egui::Frame::new()
+            .fill(palette.panel_bg)
+            .stroke(Stroke::new(1.0, palette.border))
+            .inner_margin(Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    // Content width inside the strip: heading (~52px) +
+                    // options dots (32px) + collapse (32px) + gaps;
+                    // the Files icon (20px + 8px gap) only when it
+                    // all fits on one row.
+                    let strip_w = ui.available_width();
+                    if strip_w >= 180.0 {
+                        icon_label(ui, &palette, Icon::Files);
+                    }
+                    ui.heading("Files");
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        // Right-to-left: collapse at the far right edge,
+                        // options dots just left of it. The dots button
+                        // carries no Tree/Flat text; its tooltip names
+                        // the current mode, and the menu is
+                        // "File view" with a submenu arrow opening
+                        // Tree / Flat (active checkmarked/highlighted).
+                        if icon_only_button(ui, &palette, Icon::PanelLeftClose, false)
+                            .on_hover_text(
+                                "Collapse the file list (drag its right edge to resize it)",
+                            )
+                            .clicked()
+                        {
+                            self.sidebar_collapsed = true;
+                            self.persist_layout();
+                        }
+                        let dots = icon_only_button(ui, &palette, Icon::Dots, false).on_hover_text(
+                            format!(
+                                "File view options \u{2014} current: {}. Choose Tree or Flat",
+                                self.sidebar_grouping.label()
+                            ),
+                        );
+                        let mut grouping_changed = false;
+                        egui::Popup::menu(&dots).width(176.0).show(|ui| {
+                            ui.set_min_width(160.0);
+                            let submenu = ui.menu_button("File view", |ui| {
+                                ui.set_min_width(140.0);
+                                let mut changed = false;
+                                for mode in [SidebarGrouping::Tree, SidebarGrouping::Flat] {
+                                    let selected = self.sidebar_grouping == mode;
+                                    if dropdown_item(
+                                        ui,
+                                        &palette,
+                                        mode.label(),
+                                        selected,
+                                        Some(selected),
+                                    )
+                                    .on_hover_text(mode.tooltip())
+                                    .clicked()
+                                    {
+                                        if !selected {
+                                            self.sidebar_grouping = mode;
+                                            changed = true;
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                                changed
+                            });
+                            grouping_changed = submenu.inner.unwrap_or(false);
+                        });
+                        if grouping_changed {
+                            self.persist_layout();
+                        }
+                    });
+                });
             });
-        });
         ui.horizontal(|ui| {
             icon_label(ui, &palette, Icon::Search);
             let clear_w = if self.filter.is_empty() { 0.0 } else { 40.0 };
@@ -5671,11 +5716,14 @@ impl DiffViewerApp {
                             let (letter, status_color, status_word) =
                                 status_style(file.status, &palette);
                             // Tree rows show the file name (folders
-                            // give the path); flat rows the full path.
-                            let display_name = match self.sidebar_grouping {
-                                SidebarGrouping::Tree => path.rsplit('/').next().unwrap_or(path),
-                                SidebarGrouping::Flat => path,
-                            };
+                            // give the path). Flat shows NO folders
+                            // at all: each row carries its full
+                            // address, directory part muted and
+                            // file name in the normal text color
+                            // (src/ui/ muted + app.rs), so where a
+                            // file comes from is always visible;
+                            // the hover tooltip repeats the full
+                            // path with the line counts.
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 tree_indent(ui, depth, &palette);
@@ -5714,10 +5762,28 @@ impl DiffViewerApp {
                                     ),
                                 )
                                 .on_hover_text(format!("{status_word}: {path}\n{lines}"));
-                                let mut text = RichText::new(display_name);
-                                if viewed {
-                                    text = text.color(palette.muted).strikethrough();
-                                }
+                                let text: egui::WidgetText = match self.sidebar_grouping {
+                                    SidebarGrouping::Tree => {
+                                        let mut text = RichText::new(
+                                            path.rsplit('/').next().unwrap_or(path),
+                                        );
+                                        if viewed {
+                                            text = text.color(palette.muted).strikethrough();
+                                        }
+                                        text.into()
+                                    }
+                                    SidebarGrouping::Flat => flat_path_job(
+                                        path,
+                                        ui.style()
+                                            .text_styles
+                                            .get(&egui::TextStyle::Body)
+                                            .cloned()
+                                            .unwrap_or_else(|| FontId::proportional(14.0)),
+                                        &palette,
+                                        viewed,
+                                    )
+                                    .into(),
+                                };
                                 // No +/- numbers on the row (hover
                                 // tooltip only); long names truncate,
                                 // full path on hover.
@@ -8322,7 +8388,16 @@ impl eframe::App for DiffViewerApp {
         }
 
         let palette = self.palette();
+        // One integrated layout system (GitHub-like): the toolbar is
+        // the subtle panel_bg band with a 1px border separator under
+        // it; the Files sidebar and the central diff share the same
+        // canvas background (palette.bg) and the same 12x8 inner
+        // margin, joined by the sidebar's 1px right separator (also
+        // its resize handle, accent on hover/drag). No floating
+        // cards, no mismatched gaps: the sidebar header strip and
+        // the central Prev/Next strip align on the same baseline.
         egui::Panel::top("toolbar")
+            .show_separator_line(true)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel_bg)
@@ -8332,14 +8407,24 @@ impl eframe::App for DiffViewerApp {
                 self.toolbar_ui(ui);
             });
         if self.sidebar_collapsed {
-            // Slim strip: diff gets the full width, one button to expand.
+            // Slim strip on the same canvas as the diff, with the
+            // same right separator: diff gets the full width, one
+            // button to expand, centered on the header-strip
+            // baseline (14px top margin + 28px button = center of
+            // the 8 + 40px header strips).
             egui::Panel::left("files_collapsed")
                 .exact_size(44.0)
                 .resizable(false)
+                .show_separator_line(true)
                 .frame(
                     egui::Frame::new()
-                        .fill(palette.panel_bg)
-                        .inner_margin(Margin::symmetric(6, 10)),
+                        .fill(palette.bg)
+                        .inner_margin(Margin {
+                            left: 6,
+                            right: 6,
+                            top: 14,
+                            bottom: 8,
+                        }),
                 )
                 .show(ui, |ui| {
                     if icon_only_button(ui, &palette, Icon::PanelLeftOpen, false)
@@ -8365,21 +8450,28 @@ impl eframe::App for DiffViewerApp {
                     }
                 });
         } else {
+            // Narrow windows: cap the sidebar at 45% of the width so
+            // the diff always keeps the majority; the stored width
+            // is left untouched while the cap is what shrank it.
+            let max_sidebar = (ui.available_width() * 0.45).clamp(200.0, 520.0);
             let panel = egui::Panel::left("files")
                 .default_size(self.sidebar_width)
-                .size_range(200.0..=520.0)
+                .size_range(200.0..=max_sidebar)
                 .resizable(true)
+                .show_separator_line(true)
                 .frame(
                     egui::Frame::new()
-                        .fill(palette.panel_bg)
-                        .inner_margin(Margin::symmetric(12, 10)),
+                        .fill(palette.bg)
+                        .inner_margin(Margin::symmetric(12, 8)),
                 )
                 .show(ui, |ui| {
                     self.sidebar_ui(ui);
                 });
-            // Dragging the panel edge resizes it; remember the width.
+            // Dragging the panel edge resizes it; remember the width
+            // (unless the narrow-window cap above is holding it).
             let width = panel.response.rect.width();
-            if (width - self.sidebar_width).abs() > 0.5 {
+            let capped = max_sidebar < 520.0 && width >= max_sidebar - 0.5;
+            if !capped && (width - self.sidebar_width).abs() > 0.5 {
                 self.sidebar_width = width.clamp(200.0, 520.0);
                 self.sidebar_width_dirty = true;
             }
@@ -8694,8 +8786,9 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             );
         }
         Icon::Dots => {
-            for dx in [-5.0f32, 0.0, 5.0] {
-                painter.circle_filled(Pos2::new(c.x + dx, c.y), 1.6, color);
+            // Options dots: three bold, evenly spaced filled dots.
+            for dx in [-5.5f32, 0.0, 5.5] {
+                painter.circle_filled(Pos2::new(c.x + dx, c.y), 1.8, color);
             }
         }
         Icon::Branch => {
@@ -9075,14 +9168,14 @@ fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, 
 }
 
 /// Configuration for the one general dropdown component used by
-/// every value dropdown in the app (Settings > Diff, the toolbar
-/// provider picker, the sidebar File view Tree/Flat picker):
+/// every value dropdown in the app (Settings > Diff and the
+/// toolbar provider picker; the sidebar File view choice is an
+/// options-dots menu with a submenu instead):
 /// value text on the left (optional leading icon for the provider),
 /// a subtle right-side segment separated by a divider holding the
 /// polished chevron (flipped up while open, accent border while
 /// open), and a popup of text-only options with the selected one
-/// highlighted (optionally checkmarked, optionally under a small
-/// header label such as "File view"). egui's ComboBox draws its
+/// highlighted (optionally checkmarked). egui's ComboBox draws its
 /// own small chevron and cannot do this layout, so this is custom.
 /// Keyboard: Tab/arrows move focus, Space/Enter opens and selects,
 /// Esc closes (egui popup behavior).
@@ -9090,8 +9183,6 @@ fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, 
 struct DropdownConfig {
     width: f32,
     height: f32,
-    popup_width: Option<f32>,
-    header: Option<&'static str>,
     checkmark: bool,
     leading_icon: Option<Icon>,
 }
@@ -9101,8 +9192,6 @@ impl DropdownConfig {
         Self {
             width,
             height: 36.0,
-            popup_width: None,
-            header: None,
             checkmark: false,
             leading_icon: None,
         }
@@ -9110,16 +9199,6 @@ impl DropdownConfig {
 
     fn height(mut self, height: f32) -> Self {
         self.height = height;
-        self
-    }
-
-    fn popup_width(mut self, popup_width: f32) -> Self {
-        self.popup_width = Some(popup_width);
-        self
-    }
-
-    fn header(mut self, header: &'static str) -> Self {
-        self.header = Some(header);
         self
     }
 
@@ -9132,29 +9211,6 @@ impl DropdownConfig {
         self.leading_icon = Some(icon);
         self
     }
-}
-
-/// Small muted header label at the top of an open dropdown popup
-/// (e.g. "File view" above Tree/Flat), with a separator under it.
-/// Not clickable; the options below it are the choices.
-fn dropdown_header(ui: &mut egui::Ui, palette: &Palette, label: &str) {
-    let width = ui.available_width().max(120.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.text(
-        Pos2::new(rect.min.x + 12.0, rect.center().y - 2.0),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::proportional(12.0),
-        palette.muted,
-    );
-    painter.line_segment(
-        [
-            Pos2::new(rect.min.x + 4.0, rect.max.y - 1.0),
-            Pos2::new(rect.max.x - 4.0, rect.max.y - 1.0),
-        ],
-        Stroke::new(1.0, palette.border),
-    );
 }
 
 /// One text-only row of an open dropdown popup: highlighted when
@@ -9328,12 +9384,9 @@ fn dropdown<T: Copy + PartialEq>(
     let response = response.on_hover_text(tooltip);
     let mut changed = false;
     egui::Popup::menu(&response)
-        .width(config.popup_width.unwrap_or(config.width))
+        .width(config.width)
         .gap(4.0)
         .show(|ui| {
-            if let Some(header) = config.header {
-                dropdown_header(ui, palette, header);
-            }
             for (option, label, option_tooltip) in options {
                 let selected = *value == *option;
                 if dropdown_item(
@@ -9450,6 +9503,58 @@ fn icon_label_colored(ui: &mut egui::Ui, icon: Icon, color: Color32) {
 fn icon_label_sized(ui: &mut egui::Ui, icon: Icon, color: Color32, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::hover());
     draw_icon(&ui.painter_at(rect), rect, icon, color);
+}
+
+/// Split a path into its directory part (including the trailing
+/// slash, empty for a root file) and the file name.
+fn split_dir_file(path: &str) -> (&str, &str) {
+    match path.rfind('/') {
+        Some(pos) => (&path[..=pos], &path[pos + 1..]),
+        None => ("", path),
+    }
+}
+
+/// Flat-mode row label: the file's full address with the directory
+/// part muted and the file name in the normal text color, e.g.
+/// `src/ui/` (muted) + `app.rs`. Viewed files are muted and struck
+/// through, as in tree mode. No folder rows exist in flat mode, so
+/// this address is how the user knows where each file comes from.
+fn flat_path_job(
+    path: &str,
+    font_id: FontId,
+    palette: &Palette,
+    viewed: bool,
+) -> egui::text::LayoutJob {
+    let (dir, file) = split_dir_file(path);
+    let strikethrough = if viewed {
+        Stroke::new(1.0, palette.muted)
+    } else {
+        Stroke::NONE
+    };
+    let mut job = egui::text::LayoutJob::default();
+    if !dir.is_empty() {
+        job.append(
+            dir,
+            0.0,
+            egui::TextFormat {
+                font_id: font_id.clone(),
+                color: palette.muted,
+                strikethrough,
+                ..Default::default()
+            },
+        );
+    }
+    job.append(
+        file,
+        0.0,
+        egui::TextFormat {
+            font_id,
+            color: if viewed { palette.muted } else { palette.text },
+            strikethrough,
+            ..Default::default()
+        },
+    );
+    job
 }
 
 /// Hover text with the line counts (the sidebar rows themselves
@@ -9643,7 +9748,7 @@ fn dropdown_toggle_button(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(58.0, 32.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(58.0, 28.0), sense);
     let painter = ui.painter_at(rect);
     let fill = if enabled && response.hovered() && !open {
         blend_color(palette.panel_bg, palette.border, 0.35)
@@ -13014,6 +13119,13 @@ mod tests {
         assert_eq!(branch_highlight_move(0, 3, -1), 2);
         assert_eq!(branch_highlight_move(2, 3, 1), 0);
         assert_eq!(branch_highlight_move(9, 0, 1), 0);
+    }
+
+    #[test]
+    fn flat_path_splits_directory_from_file_name() {
+        assert_eq!(split_dir_file("src/ui/app.rs"), ("src/ui/", "app.rs"));
+        assert_eq!(split_dir_file("README.md"), ("", "README.md"));
+        assert_eq!(split_dir_file("a/b"), ("a/", "b"));
     }
 
     #[test]

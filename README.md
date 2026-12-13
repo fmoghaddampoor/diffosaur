@@ -68,8 +68,8 @@ Dropdown provider in alto a destra (icona + nome, chevron curato
 stile GitHub Primer in un segmento discreto a destra con divisore;
 opzioni solo testo, attiva evidenziata e con spunta): **Local /
 GitHub / GitLab / Azure DevOps**. È lo stesso componente dropdown
-generale usato ovunque (provider, Settings → Diff, File view
-Tree/Flat nella sidebar; il pulsante dei suggerimenti branch ne
+generale usato ovunque (provider e Settings → Diff; il pulsante
+dei suggerimenti branch ne
 condivide segmento e chevron, con righe solo testo). I campi sotto hanno solo icona, placeholder e tooltip (niente etichette "Repo:"/"Base:"/"Head:"). Il pulsante **Swap** (icona ⇄ tra i campi base e head, attivo solo
 quando entrambi i branch sono presenti; in vista side-by-side sta al
 centro, tra i due pannelli) scambia base e head e ri-esegue il
@@ -244,11 +244,11 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   anche per cartella, binari segnalati senza conteggi), filtro per percorso,
   campo **Jump to file** (con pulsante di cancellazione), click per
   un singolo file o tutti. A destra nell'intestazione della sidebar,
-  il **dropdown File view** (stesso componente generale: campo
-  chiuso con il valore corrente **Tree** o **Flat** e chevron in
-  segmento a destra; menu aperto con intestazione **File view** e
-  opzioni solo testo **Tree**/**Flat**, attiva evidenziata e con
-  spunta, tooltip ciascuna) sceglie la vista: **Tree** raggruppa
+  il **pulsante opzioni ⋯** (solo puntini, nessun testo Tree/Flat;
+  il tooltip dice la modalità corrente) apre un menu con la voce
+  **File view** e freccia di sottomenu: passando sopra o cliccando
+  si apre il sottomenu **Tree**/**Flat** (solo testo, attiva
+  evidenziata e con spunta, tooltip ciascuna) che sceglie la vista: **Tree** raggruppa
   per cartella (cartelle gialle piene con tab: chiuse da collassate,
   aperte con foglio che spunta da espanse; indentazione fissa di
   20px per livello con guide verticali e gomito verso la riga,
@@ -256,7 +256,23 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   lettera di stato e nome; cartelle collassabili, catene di cartelle
   a figlio unico compattate tipo `src/ui`, conteggio file per
   cartella nel tooltip) e **Flat**
-  mostra una riga per file con percorso completo. La scelta è
+  non mostra nessuna cartella: una riga per file con il suo
+  indirizzo completo, parte di directory in muted e nome file in
+  colore normale (es. `src/ui/` muted + `app.rs`), così si sa
+  sempre da dove viene il file; il tooltip ripete il percorso
+  completo con i conteggi delle righe. Il pannello Files è
+  integrato nell'app: stesso sfondo canvas del diff, divisore
+  verticale di 1px a destra (è anche la maniglia di
+  ridimensionamento), margini 12x8 come il pannello centrale e
+  striscia di intestazione (Files + pulsante opzioni ⋯ + collasso,
+  controlli da 28px) allineata in alto e in basso con la striscia
+  Prev/Next sopra il diff; su finestre strette la sidebar è al
+  massimo il 45% della larghezza e l'intestazione si adatta senza
+  andare a capo. Anche la barra in alto è un unico sistema:
+  titolo, tab Diff/Commits, dropdown provider
+  (Local/GitHub/GitLab/Azure DevOps) e ingranaggio Settings sono
+  tutti alti 28px, distanziati di 8px, con gli stessi margini
+  laterali di 12px di sidebar e diff. La scelta è
   persistente; entrambe le modalità sono virtualizzate (righe
   appiattite in cache, ricostruite solo quando cambiano diff, filtro,
   hide-viewed, viewed, raggruppamento o cartelle collassate: 10.000
@@ -387,8 +403,8 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   in GPU (stile Octicons) e un tooltip che spiega cosa fa; i
   dropdown sono un unico componente generale (valore a sinistra,
   chevron curato in segmento a destra con divisore, opzioni solo
-  testo con attiva evidenziata ed eventuale spunta/intestazione)
-  usato per provider, Settings → Diff e File view Tree/Flat, con
+  testo con attiva evidenziata ed eventuale spunta)
+  usato per provider e Settings → Diff, con
   lo stesso segmento+chevron sul pulsante dei suggerimenti branch
   (eccezione: la dialog Settings è solo testo, a parte le icone
   sole/luna/monitor del tema e il chevron dei dropdown);
