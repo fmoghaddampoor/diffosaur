@@ -64,7 +64,13 @@ Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
 
 ## Confrontare due branch
 
-Dropdown provider in alto a destra (icona + nome): **Local / GitHub / GitLab / Azure DevOps**. I campi sotto hanno solo icona, placeholder e tooltip (niente etichette "Repo:"/"Base:"/"Head:"). Il pulsante **Swap** (icona ⇄ tra i campi base e head, attivo solo
+Dropdown provider in alto a destra (icona + nome, chevron curato
+stile GitHub Primer in un segmento discreto a destra con divisore;
+opzioni solo testo, attiva evidenziata e con spunta): **Local /
+GitHub / GitLab / Azure DevOps**. È lo stesso componente dropdown
+generale usato ovunque (provider, Settings → Diff, File view
+Tree/Flat nella sidebar; il pulsante dei suggerimenti branch ne
+condivide segmento e chevron, con righe solo testo). I campi sotto hanno solo icona, placeholder e tooltip (niente etichette "Repo:"/"Base:"/"Head:"). Il pulsante **Swap** (icona ⇄ tra i campi base e head, attivo solo
 quando entrambi i branch sono presenti; in vista side-by-side sta al
 centro, tra i due pannelli) scambia base e head e ri-esegue il
 confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, che non hanno branch).
@@ -74,8 +80,10 @@ confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, ch
   branch locali o remote-tracking, es. `main` vs `origin/feature`:
   è così che si confronta locale vs remoto. Con "git fetch first"
   aggiorna prima i ref remoti. I commit sono `git log base..head`.
-  I campi base/head hanno **autocomplete dei branch**: dropdown con
-  icona+tooltip, suggerimenti da `git branch -a` (locali e
+  I campi base/head hanno **autocomplete dei branch**: pulsante
+  dropdown con icona, segmento+chevron a destra e tooltip,
+  suggerimenti solo testo (evidenziato quello scelto con la
+  tastiera, spunta sul branch corrente) da `git branch -a` (locali e
   remote-tracking, es. `origin/feature`) filtrati mentre scrivi,
   frecce Su/Giù per scegliere, Invio per selezionare, Esc per
   chiudere e pulsante Refresh nel popup. La lista è in cache: git
@@ -158,14 +166,16 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   funzioni social GitHub (approve/review/merge).
 - **Barra superiore organizzata** come GitHub "Files changed": titolo,
   tab Diff/Commits a sinistra; **dropdown provider** (Local/GitHub/
-  GitLab/Azure DevOps, ognuno con icona e tooltip) e pulsante
+  GitLab/Azure DevOps: icona+nome nel campo chiuso, chevron in
+  segmento a destra, opzioni solo testo con spunta sull'attivo e
+  tooltip) e pulsante
   ingranaggio che apre direttamente **Settings** allineati a destra
   (Ctrl+, apre Settings); sotto, i campi del provider scelto con
   **Compare** primario, poi la barra diff con chip Sample/Patch quando
   rilevante, riepilogo "N changed files with +X additions and
   -Y deletions", checkbox **All files**, ricerca nel diff (con
   pulsante di cancellazione e Prev/Next match disabilitati senza
-  match) e Load sample. Tema, vista, whitespace e contesto stanno
+  match). Nessun pulsante Load sample: il diff di esempio è solo quello interno mostrato al primo avvio. Tema, vista, whitespace e contesto stanno
   solo in Settings, senza duplicati nelle barre. Errori con icona e
   pulsante di chiusura; stati vuoti (nessun file, nessun commit,
   filtro senza match) con le azioni che li risolvono.
@@ -197,10 +207,12 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   monitor — selezionato evidenziato), **Diff** (dropdown
   **View mode** Unified/Side-by-side, dropdown **Context lines**
   3/10/25, dropdown **Whitespace** (Hide/Show whitespace) e
-  dropdown **Viewed files** (Hide/Show viewed files): valore a
-  sinistra e chevron curato stile GitHub Primer in un segmento
-  discreto a destra separato da un divisore, opzioni del popup
-  solo testo con la selezionata evidenziata), **Shortcuts**
+  dropdown **Viewed files** (Hide/Show viewed files): tutti con lo
+  stesso componente dropdown generale dell'app — valore a sinistra
+  e chevron curato stile GitHub Primer in un segmento discreto a
+  destra separato da un divisore (si capovolge da aperto, bordo
+  accent), opzioni del popup solo testo con la selezionata
+  evidenziata), **Shortcuts**
   (elenco completo solo testo, es. `T — Toggles dark/light`,
   `Ctrl+, — Open Settings`; **click sul chip di una scorciatoia
   per cambiarla**: il chip mostra "Press a key…" e la prossima
@@ -232,8 +244,11 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   anche per cartella, binari segnalati senza conteggi), filtro per percorso,
   campo **Jump to file** (con pulsante di cancellazione), click per
   un singolo file o tutti. A destra nell'intestazione della sidebar,
-  un **dropdown di raggruppamento** apre un menu con opzioni in stile
-  checkbox (☑ sull'attiva, icona+tooltip ciascuna): **Tree** raggruppa
+  il **dropdown File view** (stesso componente generale: campo
+  chiuso con il valore corrente **Tree** o **Flat** e chevron in
+  segmento a destra; menu aperto con intestazione **File view** e
+  opzioni solo testo **Tree**/**Flat**, attiva evidenziata e con
+  spunta, tooltip ciascuna) sceglie la vista: **Tree** raggruppa
   per cartella (cartelle gialle piene con tab: chiuse da collassate,
   aperte con foglio che spunta da espanse; indentazione fissa di
   20px per livello con guide verticali e gomito verso la riga,
@@ -368,10 +383,15 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   impostazioni o all'arrivo dei contenuti, mai a ogni frame. Le viste speciali
   (immagini/preview/whole-file) valgono per pochi file alla volta:
   con migliaia di file visibili resta attiva la lista virtualizzata.
-- **Icone e tooltip**: ogni pulsante, dropdown e menu ha un'icona
-  disegnata in GPU (stile Octicons) e un tooltip che spiega cosa fa
+- **Icone e tooltip**: ogni pulsante e menu ha un'icona disegnata
+  in GPU (stile Octicons) e un tooltip che spiega cosa fa; i
+  dropdown sono un unico componente generale (valore a sinistra,
+  chevron curato in segmento a destra con divisore, opzioni solo
+  testo con attiva evidenziata ed eventuale spunta/intestazione)
+  usato per provider, Settings → Diff e File view Tree/Flat, con
+  lo stesso segmento+chevron sul pulsante dei suggerimenti branch
   (eccezione: la dialog Settings è solo testo, a parte le icone
-  sole/luna/monitor del tema e il chevron dei dropdown Diff);
+  sole/luna/monitor del tema e il chevron dei dropdown);
   nell'interfaccia non ci sono testi di aiuto, solo etichette
   funzionali. I nomi dei branch non sono ripetuti sopra i pannelli né
   in toolbar: in side-by-side ogni pannello mostra il proprio branch

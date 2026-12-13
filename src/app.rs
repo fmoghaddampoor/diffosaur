@@ -127,13 +127,6 @@ impl SidebarGrouping {
         }
     }
 
-    fn icon(self) -> Icon {
-        match self {
-            SidebarGrouping::Tree => Icon::Tree,
-            SidebarGrouping::Flat => Icon::FlatList,
-        }
-    }
-
     fn tooltip(self) -> &'static str {
         match self {
             SidebarGrouping::Tree => "Tree: group files by folder; folders collapse and expand",
@@ -3962,7 +3955,7 @@ impl DiffViewerApp {
             )
             .on_hover_text(tooltip)
         };
-        let dropdown = icon_dropdown_button(
+        let dropdown = dropdown_toggle_button(
             ui,
             palette,
             Icon::Branch,
@@ -4055,6 +4048,7 @@ impl DiffViewerApp {
             }
             let error = self.branch_cache.error.clone();
             let highlight = self.branch_highlight;
+            let current_branch = query.trim().to_owned();
             let popup = egui::Popup::from_response(&response)
                 .open(true)
                 .gap(4.0)
@@ -4085,18 +4079,21 @@ impl DiffViewerApp {
                             .auto_shrink([false, true])
                             .show(ui, |ui| {
                                 for (i, branch) in suggestions.iter().enumerate() {
-                                    let row = ui.horizontal(|ui| {
-                                        icon_label(ui, palette, Icon::Branch);
-                                        ui.selectable_label(i == highlight, branch)
-                                            .on_hover_text(format!("Use branch {branch}"))
-                                    });
-                                    if row.inner.hovered() {
+                                    let row = dropdown_item(
+                                        ui,
+                                        palette,
+                                        branch,
+                                        i == highlight,
+                                        Some(branch == &current_branch),
+                                    )
+                                    .on_hover_text(format!("Use branch {branch}"));
+                                    if row.hovered() {
                                         action = Some(PopupAction::Hover(i));
                                     }
                                     if i == highlight && keyboard_moved {
-                                        row.inner.scroll_to_me(Some(egui::Align::Center));
+                                        row.scroll_to_me(Some(egui::Align::Center));
                                     }
-                                    if row.inner.clicked() {
+                                    if row.clicked() {
                                         action = Some(PopupAction::Select(branch.clone()));
                                     }
                                 }
@@ -4191,7 +4188,7 @@ impl DiffViewerApp {
             // widget added is the rightmost: gear menu at the far
             // right edge, then the provider dropdown with its icon
             // just left of it.
-            // Visual order: [icon][Provider v] | [gear]. The gear
+            // Visual order: [icon Provider | chevron] | [gear]. The gear
             // opens Settings directly (a one-item menu was an extra
             // click for the same action).
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -4205,23 +4202,18 @@ impl DiffViewerApp {
                     self.settings_open = true;
                 }
                 ui.separator();
-                egui::ComboBox::from_id_salt("provider")
-                    .selected_text(self.mode.label())
-                    .width(170.0)
-                    .show_ui(ui, |ui| {
-                        for mode in SourceMode::ALL {
-                            ui.horizontal(|ui| {
-                                icon_label(ui, &palette, mode.icon());
-                                ui.selectable_value(&mut self.mode, mode, mode.label())
-                                    .on_hover_text(mode.tooltip());
-                            });
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Provider: where the branches come from (Local, GitHub, GitLab, Azure DevOps)",
-                    );
-                icon_label(ui, &palette, self.mode.icon());
+                dropdown(
+                    ui,
+                    &palette,
+                    DropdownConfig::new(184.0)
+                        .height(32.0)
+                        .leading_icon(self.mode.icon())
+                        .checkmark(true),
+                    self.mode.label(),
+                    "Provider: where the branches come from (Local, GitHub, GitLab, Azure DevOps)",
+                    &SourceMode::ALL.map(|mode| (mode, mode.label(), mode.tooltip())),
+                    &mut self.mode,
+                );
             });
         });
         // Source inputs. One grouping per provider: identity fields
@@ -4567,7 +4559,8 @@ impl DiffViewerApp {
         }
         // Diff bar (GitHub "Files changed" style): sample/patch
         // chip when relevant, summary, the All files checkbox and
-        // search, Load sample. View mode, whitespace and context
+        // search. (No Load sample control: the sample is only the
+        // internal first-launch diff.) View mode, whitespace and context
         // live in Settings (gear / Ctrl+,), not duplicated here;
         // u/s still switch the view.
         ui.horizontal_wrapped(|ui| {
@@ -4727,26 +4720,6 @@ impl DiffViewerApp {
                 {
                     self.jump_to_search_match(1);
                 }
-            }
-            ui.separator();
-            let sample_loaded =
-                matches!(self.origin, DiffOrigin::Sample) && self.commit_view.is_none();
-            if icon_button_enabled(
-                ui,
-                &palette,
-                Icon::Sample,
-                "Load sample",
-                false,
-                !sample_loaded,
-            )
-            .on_hover_text(if sample_loaded {
-                "The sample diff is already loaded"
-            } else {
-                "Load the built-in sample diff (code, Markdown, image, deleted file)"
-            })
-            .clicked()
-            {
-                self.load_sample();
             }
         });
         if let Some(error) = self.error.clone() {
@@ -5135,10 +5108,10 @@ impl DiffViewerApp {
                                                 "Two panels: base left, head right; drag the \
                                                  divider to resize ({split_key})"
                                             );
-                                            if settings_dropdown(
+                                            if dropdown(
                                                 ui,
                                                 &palette,
-                                                190.0,
+                                                DropdownConfig::new(190.0),
                                                 match self.view_mode {
                                                     ViewMode::Unified => "Unified",
                                                     ViewMode::Split => "Side-by-side",
@@ -5166,10 +5139,10 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::ContextLines).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, "Context lines");
-                                            if settings_dropdown(
+                                            if dropdown(
                                                 ui,
                                                 &palette,
-                                                150.0,
+                                                DropdownConfig::new(150.0),
                                                 match self.context_lines {
                                                     10 => "10 lines",
                                                     25 => "25 lines",
@@ -5222,10 +5195,10 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::HideWhitespace).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, "Whitespace");
-                                            if settings_dropdown(
+                                            if dropdown(
                                                 ui,
                                                 &palette,
-                                                210.0,
+                                                DropdownConfig::new(210.0),
                                                 if self.ignore_whitespace {
                                                     "Hide whitespace"
                                                 } else {
@@ -5261,10 +5234,10 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::HideViewed).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, "Viewed files");
-                                            if settings_dropdown(
+                                            if dropdown(
                                                 ui,
                                                 &palette,
-                                                210.0,
+                                                DropdownConfig::new(210.0),
                                                 if self.hide_viewed {
                                                     "Hide viewed files"
                                                 } else {
@@ -5465,8 +5438,9 @@ impl DiffViewerApp {
 
     fn sidebar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
-        // Header: [Files icon] Files ........ [grouping v] [collapse]
-        ui.horizontal(|ui| {
+        // Header: [Files icon] Files ........ [Tree | chevron] [collapse]
+        // (wraps on a narrow sidebar instead of overlapping).
+        ui.horizontal_wrapped(|ui| {
             icon_label(ui, &palette, Icon::Files);
             ui.heading("Files");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -5479,29 +5453,35 @@ impl DiffViewerApp {
                     self.sidebar_collapsed = true;
                     self.persist_layout();
                 }
-                let grouping_btn =
-                    icon_dropdown_button(ui, &palette, self.sidebar_grouping.icon(), false, true)
-                        .on_hover_text(format!(
-                            "File grouping: {} \u{2014} choose Tree or Flat",
-                            self.sidebar_grouping.label()
-                        ));
-                egui::Popup::menu(&grouping_btn).show(|ui| {
-                    for grouping in [SidebarGrouping::Tree, SidebarGrouping::Flat] {
-                        if grouping_menu_item(
-                            ui,
-                            &palette,
-                            grouping,
-                            self.sidebar_grouping == grouping,
-                        )
-                        .on_hover_text(grouping.tooltip())
-                        .clicked()
-                        {
-                            self.sidebar_grouping = grouping;
-                            self.persist_layout();
-                            ui.close();
-                        }
-                    }
-                });
+                if dropdown(
+                    ui,
+                    &palette,
+                    DropdownConfig::new(100.0)
+                        .height(32.0)
+                        .popup_width(176.0)
+                        .header("File view")
+                        .checkmark(true),
+                    self.sidebar_grouping.label(),
+                    &format!(
+                        "File view: {} \u{2014} choose Tree or Flat",
+                        self.sidebar_grouping.label()
+                    ),
+                    &[
+                        (
+                            SidebarGrouping::Tree,
+                            SidebarGrouping::Tree.label(),
+                            SidebarGrouping::Tree.tooltip(),
+                        ),
+                        (
+                            SidebarGrouping::Flat,
+                            SidebarGrouping::Flat.label(),
+                            SidebarGrouping::Flat.tooltip(),
+                        ),
+                    ],
+                    &mut self.sidebar_grouping,
+                ) {
+                    self.persist_layout();
+                }
             });
         });
         ui.horizontal(|ui| {
@@ -5947,12 +5927,6 @@ impl DiffViewerApp {
                 {
                     self.hide_viewed = false;
                     self.persist_layout();
-                }
-                if icon_button(ui, &palette, Icon::Sample, "Load sample", false)
-                    .on_hover_text("Load the built-in sample diff")
-                    .clicked()
-                {
-                    self.load_sample();
                 }
             });
             return;
@@ -8514,8 +8488,6 @@ enum Icon {
     Branch,
     Key,
     Back,
-    Tree,
-    FlatList,
     File,
     PanelLeftClose,
     PanelLeftOpen,
@@ -8753,35 +8725,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
             );
             painter.line_segment([Pos2::new(l + 2.0, c.y), Pos2::new(l + 7.0, t + 1.0)], st);
             painter.line_segment([Pos2::new(l + 2.0, c.y), Pos2::new(l + 7.0, b - 1.0)], st);
-        }
-        Icon::Tree => {
-            // Folder tree: a trunk with branches to child nodes.
-            painter.line_segment([Pos2::new(l + 2.0, t), Pos2::new(l + 2.0, b - 2.0)], st);
-            painter.line_segment(
-                [
-                    Pos2::new(l + 2.0, c.y - 1.0),
-                    Pos2::new(c.x + 1.0, c.y - 1.0),
-                ],
-                st,
-            );
-            painter.line_segment(
-                [Pos2::new(l + 2.0, b - 2.0), Pos2::new(c.x + 1.0, b - 2.0)],
-                st,
-            );
-            for pos in [
-                Pos2::new(l + 2.0, t),
-                Pos2::new(c.x + 3.0, c.y - 1.0),
-                Pos2::new(c.x + 3.0, b - 2.0),
-            ] {
-                painter.circle_filled(pos, 2.0, color);
-            }
-        }
-        Icon::FlatList => {
-            for i in 0..3 {
-                let y = t + 2.0 + i as f32 * 4.5;
-                painter.circle_filled(Pos2::new(l + 1.5, y), 1.4, color);
-                painter.line_segment([Pos2::new(l + 5.0, y), Pos2::new(r, y)], st);
-            }
         }
         Icon::File => {
             // Page with a folded top-right corner.
@@ -9114,8 +9057,8 @@ fn blend_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(mix(a.r(), b.r()), mix(a.g(), b.g()), mix(a.b(), b.b()))
 }
 
-/// Polished GitHub Primer-style chevron for the Settings
-/// dropdowns: a smooth 12x7px chevron-down (flipped up while the
+/// Polished GitHub Primer-style chevron for the general
+/// dropdown component: a smooth 12x7px chevron-down (flipped up while the
 /// popup is open) drawn as two thick strokes with round caps and
 /// a round join at the vertex, centered in `center`.
 fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, open: bool) {
@@ -9131,14 +9074,99 @@ fn draw_dropdown_chevron(painter: &egui::Painter, center: Pos2, color: Color32, 
     }
 }
 
-/// One text-only row of an open Settings dropdown popup: the
-/// selected option is highlighted (selection fill),
-/// hover is a subtle fill; no icons.
-fn settings_dropdown_item(
+/// Configuration for the one general dropdown component used by
+/// every value dropdown in the app (Settings > Diff, the toolbar
+/// provider picker, the sidebar File view Tree/Flat picker):
+/// value text on the left (optional leading icon for the provider),
+/// a subtle right-side segment separated by a divider holding the
+/// polished chevron (flipped up while open, accent border while
+/// open), and a popup of text-only options with the selected one
+/// highlighted (optionally checkmarked, optionally under a small
+/// header label such as "File view"). egui's ComboBox draws its
+/// own small chevron and cannot do this layout, so this is custom.
+/// Keyboard: Tab/arrows move focus, Space/Enter opens and selects,
+/// Esc closes (egui popup behavior).
+#[derive(Clone, Copy)]
+struct DropdownConfig {
+    width: f32,
+    height: f32,
+    popup_width: Option<f32>,
+    header: Option<&'static str>,
+    checkmark: bool,
+    leading_icon: Option<Icon>,
+}
+
+impl DropdownConfig {
+    fn new(width: f32) -> Self {
+        Self {
+            width,
+            height: 36.0,
+            popup_width: None,
+            header: None,
+            checkmark: false,
+            leading_icon: None,
+        }
+    }
+
+    fn height(mut self, height: f32) -> Self {
+        self.height = height;
+        self
+    }
+
+    fn popup_width(mut self, popup_width: f32) -> Self {
+        self.popup_width = Some(popup_width);
+        self
+    }
+
+    fn header(mut self, header: &'static str) -> Self {
+        self.header = Some(header);
+        self
+    }
+
+    fn checkmark(mut self, checkmark: bool) -> Self {
+        self.checkmark = checkmark;
+        self
+    }
+
+    fn leading_icon(mut self, icon: Icon) -> Self {
+        self.leading_icon = Some(icon);
+        self
+    }
+}
+
+/// Small muted header label at the top of an open dropdown popup
+/// (e.g. "File view" above Tree/Flat), with a separator under it.
+/// Not clickable; the options below it are the choices.
+fn dropdown_header(ui: &mut egui::Ui, palette: &Palette, label: &str) {
+    let width = ui.available_width().max(120.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.text(
+        Pos2::new(rect.min.x + 12.0, rect.center().y - 2.0),
+        egui::Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        palette.muted,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(rect.min.x + 4.0, rect.max.y - 1.0),
+            Pos2::new(rect.max.x - 4.0, rect.max.y - 1.0),
+        ],
+        Stroke::new(1.0, palette.border),
+    );
+}
+
+/// One text-only row of an open dropdown popup: highlighted when
+/// selected (selection fill; hover is a subtle fill), no icons.
+/// `checked` reserves a checkmark gutter when `Some` (the mark is
+/// drawn when true), so checkmarked menus keep labels aligned.
+fn dropdown_item(
     ui: &mut egui::Ui,
     palette: &Palette,
     label: &str,
     selected: bool,
+    checked: Option<bool>,
 ) -> egui::Response {
     let width = ui.available_width().max(120.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
@@ -9156,8 +9184,37 @@ fn settings_dropdown_item(
             egui::StrokeKind::Inside,
         );
     }
+    let mut text_x = rect.min.x + 12.0;
+    if let Some(checked) = checked {
+        if checked {
+            let c = Pos2::new(rect.min.x + 17.0, rect.center().y);
+            let stroke = Stroke::new(2.2, palette.accent);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 5.0, c.y + 0.5),
+                    Pos2::new(c.x - 1.5, c.y + 4.0),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 1.5, c.y + 4.0),
+                    Pos2::new(c.x + 5.5, c.y - 4.5),
+                ],
+                stroke,
+            );
+            for point in [
+                Pos2::new(c.x - 5.0, c.y + 0.5),
+                Pos2::new(c.x - 1.5, c.y + 4.0),
+                Pos2::new(c.x + 5.5, c.y - 4.5),
+            ] {
+                painter.circle_filled(point, 1.1, palette.accent);
+            }
+        }
+        text_x = rect.min.x + 34.0;
+    }
     painter.text(
-        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        Pos2::new(text_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         FontId::proportional(14.0),
@@ -9166,25 +9223,20 @@ fn settings_dropdown_item(
     response
 }
 
-/// Custom GitHub-style dropdown for Settings > Diff (egui's
-/// ComboBox draws its own small chevron and cannot do this
-/// layout): value text on the left, a subtle right-side segment
-/// separated by a divider holding a polished chevron-down
-/// (flipped up while open, accent border while open). The popup
-/// lists text-only options, the selected one highlighted.
-/// Keyboard: Tab/arrows move focus, Space/Enter opens and
-/// selects, Esc closes (egui popup behavior). Returns true when
-/// the value changed.
-fn settings_dropdown<T: Copy + PartialEq>(
+/// The general dropdown: closed field showing `current`, open
+/// popup listing `options` (value, label, tooltip). Returns true
+/// when the value changed.
+fn dropdown<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     palette: &Palette,
-    width: f32,
+    config: DropdownConfig,
     current: &str,
     tooltip: &str,
     options: &[(T, &str, &str)],
     value: &mut T,
 ) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 36.0), Sense::click());
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(config.width, config.height), Sense::click());
     // The popup toggles on this frame's click (pointer or
     // Space/Enter on the focused field), so the drawn open state
     // is the stored state flipped by a click.
@@ -9245,8 +9297,21 @@ fn settings_dropdown<T: Copy + PartialEq>(
         },
         open,
     );
+    let mut text_x = rect.min.x + 12.0;
+    if let Some(icon) = config.leading_icon {
+        draw_icon(
+            &painter,
+            Rect::from_center_size(
+                Pos2::new(rect.min.x + 18.0, rect.center().y),
+                Vec2::splat(16.0),
+            ),
+            icon,
+            palette.text,
+        );
+        text_x = rect.min.x + 34.0;
+    }
     painter.text(
-        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        Pos2::new(text_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         current,
         FontId::proportional(14.0),
@@ -9263,15 +9328,25 @@ fn settings_dropdown<T: Copy + PartialEq>(
     let response = response.on_hover_text(tooltip);
     let mut changed = false;
     egui::Popup::menu(&response)
-        .width(width)
+        .width(config.popup_width.unwrap_or(config.width))
         .gap(4.0)
         .show(|ui| {
+            if let Some(header) = config.header {
+                dropdown_header(ui, palette, header);
+            }
             for (option, label, option_tooltip) in options {
-                if settings_dropdown_item(ui, palette, label, *value == *option)
-                    .on_hover_text(*option_tooltip)
-                    .clicked()
+                let selected = *value == *option;
+                if dropdown_item(
+                    ui,
+                    palette,
+                    label,
+                    selected,
+                    config.checkmark.then_some(selected),
+                )
+                .on_hover_text(*option_tooltip)
+                .clicked()
                 {
-                    if *value != *option {
+                    if !selected {
                         *value = *option;
                         changed = true;
                     }
@@ -9550,13 +9625,17 @@ fn icon_only_button_enabled(
     response
 }
 
-/// Icon + chevron dropdown button (sidebar grouping, branch
-/// suggestions): the chevron signals that a menu opens.
-fn icon_dropdown_button(
+/// Compact dropdown toggle for the branch-suggestion fields,
+/// sharing the general dropdown's look: icon on the left, subtle
+/// right-side segment with divider holding the same polished
+/// chevron (flipped up while the suggestion popup is open, accent
+/// border while open). The popup itself is the autocomplete list,
+/// whose rows are the same text-only `dropdown_item`s.
+fn dropdown_toggle_button(
     ui: &mut egui::Ui,
     palette: &Palette,
     icon: Icon,
-    selected: bool,
+    open: bool,
     enabled: bool,
 ) -> egui::Response {
     let sense = if enabled {
@@ -9564,32 +9643,55 @@ fn icon_dropdown_button(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(44.0, 28.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(58.0, 32.0), sense);
     let painter = ui.painter_at(rect);
-    let (fill, fg) = if !enabled {
-        (palette.panel_bg, palette.muted)
-    } else if selected {
-        (palette.primary_bg, Color32::WHITE)
-    } else if response.hovered() {
-        (palette.border, palette.text)
+    let fill = if enabled && response.hovered() && !open {
+        blend_color(palette.panel_bg, palette.border, 0.35)
     } else {
-        (palette.panel_bg, palette.text)
+        palette.panel_bg
     };
-    painter.rect(
+    painter.rect_filled(rect, 6.0, fill);
+    let segment_width = 30.0;
+    let segment = Rect::from_min_max(Pos2::new(rect.max.x - segment_width, rect.min.y), rect.max);
+    painter.rect_filled(
+        segment,
+        egui::CornerRadius {
+            nw: 0,
+            ne: 6,
+            sw: 0,
+            se: 6,
+        },
+        blend_color(
+            palette.panel_bg,
+            palette.border,
+            if enabled && (open || response.hovered()) {
+                0.7
+            } else {
+                0.45
+            },
+        ),
+    );
+    painter.line_segment(
+        [
+            Pos2::new(segment.min.x, rect.min.y + 1.0),
+            Pos2::new(segment.min.x, rect.max.y - 1.0),
+        ],
+        Stroke::new(1.0, palette.border),
+    );
+    painter.rect_stroke(
         rect,
         6.0,
-        fill,
-        Stroke::new(1.0, palette.border),
+        Stroke::new(
+            if open && enabled { 1.5 } else { 1.0 },
+            if open && enabled {
+                palette.accent
+            } else {
+                palette.border
+            },
+        ),
         egui::StrokeKind::Inside,
     );
-    if enabled && response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(1.5),
-            7.0,
-            Stroke::new(2.0, palette.accent),
-            egui::StrokeKind::Outside,
-        );
-    }
+    let fg = if enabled { palette.text } else { palette.muted };
     draw_icon(
         &painter,
         Rect::from_center_size(
@@ -9599,94 +9701,26 @@ fn icon_dropdown_button(
         icon,
         fg,
     );
-    let c = Pos2::new(rect.max.x - 11.0, rect.center().y);
-    painter.line_segment(
-        [Pos2::new(c.x - 4.0, c.y - 2.0), Pos2::new(c.x, c.y + 2.5)],
-        Stroke::new(1.8, fg),
+    draw_dropdown_chevron(
+        &painter,
+        segment.center(),
+        if !enabled {
+            palette.muted
+        } else if open || response.hovered() {
+            palette.text
+        } else {
+            blend_color(palette.muted, palette.text, 0.45)
+        },
+        open && enabled,
     );
-    painter.line_segment(
-        [Pos2::new(c.x, c.y + 2.5), Pos2::new(c.x + 4.0, c.y - 2.0)],
-        Stroke::new(1.8, fg),
-    );
-    response
-}
-
-/// Checkbox-style radio menu row (sidebar grouping): a drawn
-/// checkbox (checked on the active option), the option icon and its
-/// label, in one click/focus target.
-fn grouping_menu_item(
-    ui: &mut egui::Ui,
-    palette: &Palette,
-    grouping: SidebarGrouping,
-    active: bool,
-) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(196.0, 30.0), Sense::click());
-    let painter = ui.painter_at(rect);
-    if active || response.hovered() {
-        painter.rect_filled(
-            rect,
-            6.0,
-            if active {
-                palette.selection_bg
-            } else {
-                palette.border
-            },
-        );
-    }
-    if response.has_focus() {
+    if enabled && response.has_focus() {
         painter.rect_stroke(
-            rect.expand(1.0),
+            rect.expand(1.5),
             7.0,
             Stroke::new(2.0, palette.accent),
             egui::StrokeKind::Outside,
         );
     }
-    // Checkbox square, with a check mark on the active option.
-    let box_rect = Rect::from_center_size(
-        Pos2::new(rect.min.x + 14.0, rect.center().y),
-        Vec2::splat(14.0),
-    );
-    painter.rect(
-        box_rect,
-        3.0,
-        if active {
-            palette.primary_bg
-        } else {
-            palette.bg
-        },
-        Stroke::new(1.0, palette.border),
-        egui::StrokeKind::Inside,
-    );
-    if active {
-        let c = box_rect.center();
-        painter.line_segment(
-            [Pos2::new(c.x - 4.0, c.y), Pos2::new(c.x - 1.0, c.y + 3.5)],
-            Stroke::new(2.0, Color32::WHITE),
-        );
-        painter.line_segment(
-            [
-                Pos2::new(c.x - 1.0, c.y + 3.5),
-                Pos2::new(c.x + 4.5, c.y - 3.5),
-            ],
-            Stroke::new(2.0, Color32::WHITE),
-        );
-    }
-    draw_icon(
-        &painter,
-        Rect::from_center_size(
-            Pos2::new(rect.min.x + 38.0, rect.center().y),
-            Vec2::splat(16.0),
-        ),
-        grouping.icon(),
-        palette.text,
-    );
-    painter.text(
-        Pos2::new(rect.min.x + 52.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        grouping.label(),
-        FontId::proportional(14.0),
-        palette.text,
-    );
     response
 }
 
