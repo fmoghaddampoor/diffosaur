@@ -4597,7 +4597,7 @@ impl DiffViewerApp {
                                                     "Follow the system light/dark preference",
                                                 ),
                                             ] {
-                                                if icon_button(
+                                                if theme_button(
                                                     ui,
                                                     &palette,
                                                     icon,
@@ -4619,36 +4619,56 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::ViewMode).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, Icon::Diff, "View mode");
-                                            for (mode, icon, label, tooltip) in [
-                                                (
-                                                    ViewMode::Unified,
-                                                    Icon::Unified,
-                                                    "Unified",
-                                                    "One column: removals and additions \
-                                                     together (U)",
-                                                ),
-                                                (
-                                                    ViewMode::Split,
-                                                    Icon::Split,
-                                                    "Side-by-side",
-                                                    "Two panels: base left, head right; \
-                                                     drag the divider to resize (S)",
-                                                ),
-                                            ] {
-                                                if icon_button(
-                                                    ui,
-                                                    &palette,
-                                                    icon,
-                                                    label,
-                                                    self.view_mode == mode,
-                                                )
-                                                .on_hover_text(tooltip)
-                                                .clicked()
-                                                    && self.view_mode != mode
-                                                {
-                                                    self.view_mode = mode;
-                                                    prefs_changed = true;
-                                                }
+                                            icon_label(
+                                                ui,
+                                                &palette,
+                                                match self.view_mode {
+                                                    ViewMode::Unified => Icon::Unified,
+                                                    ViewMode::Split => Icon::Split,
+                                                },
+                                            );
+                                            let before = self.view_mode;
+                                            egui::ComboBox::from_id_salt("settings_view_mode")
+                                                .selected_text(match self.view_mode {
+                                                    ViewMode::Unified => "Unified",
+                                                    ViewMode::Split => "Side-by-side",
+                                                })
+                                                .width(170.0)
+                                                .show_ui(ui, |ui| {
+                                                    for (mode, icon, label, tooltip) in [
+                                                        (
+                                                            ViewMode::Unified,
+                                                            Icon::Unified,
+                                                            "Unified",
+                                                            "One column: removals and additions \
+                                                             together (U)",
+                                                        ),
+                                                        (
+                                                            ViewMode::Split,
+                                                            Icon::Split,
+                                                            "Side-by-side",
+                                                            "Two panels: base left, head right; \
+                                                             drag the divider to resize (S)",
+                                                        ),
+                                                    ] {
+                                                        ui.horizontal(|ui| {
+                                                            icon_label(ui, &palette, icon);
+                                                            ui.selectable_value(
+                                                                &mut self.view_mode,
+                                                                mode,
+                                                                label,
+                                                            )
+                                                            .on_hover_text(tooltip);
+                                                        });
+                                                    }
+                                                })
+                                                .response
+                                                .on_hover_text(
+                                                    "View mode: Unified (one column, U) or \
+                                                     Side-by-side (two panels, S)",
+                                                );
+                                            if self.view_mode != before {
+                                                prefs_changed = true;
                                             }
                                         });
                                     });
@@ -4656,27 +4676,42 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::ContextLines).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, Icon::Page, "Context lines");
-                                            for n in [3u32, 10, 25] {
-                                                if icon_button(
-                                                    ui,
-                                                    &palette,
-                                                    Icon::Page,
-                                                    &n.to_string(),
-                                                    self.context_lines == n,
-                                                )
-                                                .on_hover_text(format!(
-                                                    "Show {n} unchanged context lines around \
-                                                     each change, for every provider \
-                                                     (GitHub/GitLab fetch file contents once \
-                                                     and cache them; sample/patch diffs are \
-                                                     limited to the context in the patch)"
+                                            icon_label(ui, &palette, Icon::Page);
+                                            let before = self.context_lines;
+                                            egui::ComboBox::from_id_salt("settings_context_lines")
+                                                .selected_text(format!(
+                                                    "{} lines",
+                                                    self.context_lines
                                                 ))
-                                                .clicked()
-                                                    && self.context_lines != n
-                                                {
-                                                    self.context_lines = n;
-                                                    diff_settings_changed = true;
-                                                }
+                                                .width(130.0)
+                                                .show_ui(ui, |ui| {
+                                                    for n in [3u32, 10, 25] {
+                                                        ui.horizontal(|ui| {
+                                                            icon_label(ui, &palette, Icon::Page);
+                                                            ui.selectable_value(
+                                                                &mut self.context_lines,
+                                                                n,
+                                                                format!("{n} lines"),
+                                                            )
+                                                            .on_hover_text(format!(
+                                                                "Show {n} unchanged context lines \
+                                                                 around each change, for every \
+                                                                 provider (GitHub/GitLab fetch \
+                                                                 file contents once and cache \
+                                                                 them; sample/patch diffs are \
+                                                                 limited to the context in the \
+                                                                 patch)"
+                                                            ));
+                                                        });
+                                                    }
+                                                })
+                                                .response
+                                                .on_hover_text(
+                                                    "Context lines: unchanged lines shown \
+                                                     around each change (3, 10 or 25)",
+                                                );
+                                            if self.context_lines != before {
+                                                diff_settings_changed = true;
                                             }
                                         });
                                     });
@@ -8178,6 +8213,164 @@ fn icon_button(
     selected: bool,
 ) -> egui::Response {
     icon_button_full(ui, palette, icon, label, selected, true, false, None)
+}
+
+/// Theme choice button (Settings > Appearance): taller than a
+/// normal button with a large, bold, high-contrast icon so
+/// Light/Dark/System are unmistakable at a glance. Selected is
+/// accent-filled with a white icon/label (highlighting only, no
+/// radio circle); unselected is panel-filled with full-strength
+/// text color icon/label in both themes.
+fn theme_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+) -> egui::Response {
+    let font = FontId::proportional(15.0);
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
+        .size()
+        .x;
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(text_w + 58.0, 38.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    let (fill, fg, border) = if selected {
+        (palette.primary_bg, Color32::WHITE, palette.primary_bg)
+    } else if response.hovered() {
+        (palette.border, palette.text, palette.border)
+    } else {
+        (palette.panel_bg, palette.text, palette.border)
+    };
+    painter.rect(
+        rect,
+        6.0,
+        fill,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            7.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    draw_theme_icon(
+        &painter,
+        Rect::from_center_size(
+            Pos2::new(rect.min.x + 22.0, rect.center().y),
+            Vec2::splat(26.0),
+        ),
+        icon,
+        fg,
+    );
+    painter.text(
+        Pos2::new(rect.min.x + 40.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    response
+}
+
+/// Large polished theme icons (GitHub Octicon quality, drawn at
+/// ~26px with thick strokes/fills): Light is a proper sun — a
+/// filled disc with eight rounded rays; Dark is a filled crescent
+/// moon (outer arc meeting an offset inner arc at two sharp
+/// horns); System is a bold monitor. `color` is white on the
+/// selected accent fill and full text color otherwise, so both
+/// states stay high-contrast in light and dark themes.
+fn draw_theme_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    let c = rect.center();
+    let s = rect.width() / 26.0;
+    match icon {
+        Icon::Sun => {
+            // Eight rounded rays around a filled disc.
+            for i in 0..8 {
+                let a = std::f32::consts::TAU * i as f32 / 8.0;
+                let d = Vec2::new(a.cos(), a.sin());
+                let (p1, p2) = (c + d * 7.2 * s, c + d * 10.8 * s);
+                painter.line_segment([p1, p2], Stroke::new(2.8 * s, color));
+                painter.circle_filled(p1, 1.4 * s, color);
+                painter.circle_filled(p2, 1.4 * s, color);
+            }
+            painter.circle_filled(c, 4.6 * s, color);
+        }
+        Icon::Moon => {
+            // Filled crescent, Octicon-style: the outer arc sweeps
+            // the long way around the left from the upper horn to
+            // the lower horn; the inner arc (a circle offset to
+            // the right, passing through both horns) returns
+            // through its leftmost point, carving the crescent.
+            // The whole moon is tilted slightly, horns to the
+            // upper/lower right. Concave polygon, so it is filled
+            // as a closed path, not a convex polygon.
+            let steps = 36;
+            let horn = 0.96f32; // horn angle from the +x axis
+            let r_out = 10.5 * s;
+            let inner_c = Vec2::new(3.0 * s, 0.0);
+            let horn_pt = Vec2::new(horn.cos(), horn.sin()) * r_out;
+            let r_in = (horn_pt - inner_c).length();
+            let inner_horn = (horn_pt - inner_c).angle();
+            let tilt = -0.22f32;
+            let rotate = |p: Vec2| {
+                c + Vec2::new(
+                    p.x * tilt.cos() - p.y * tilt.sin(),
+                    p.x * tilt.sin() + p.y * tilt.cos(),
+                )
+            };
+            let mut points = Vec::new();
+            // Outer arc: upper horn (-horn) around the left to the
+            // lower horn (+horn), sweeping through pi.
+            for i in 0..=steps {
+                let a = -horn - (std::f32::consts::TAU - 2.0 * horn) * i as f32 / steps as f32;
+                points.push(rotate(Vec2::new(a.cos(), a.sin()) * r_out));
+            }
+            // Inner arc: lower horn back to the upper horn through
+            // the inner circle's leftmost point.
+            for i in 1..steps {
+                let a = inner_horn
+                    + (std::f32::consts::TAU - 2.0 * inner_horn) * i as f32 / steps as f32;
+                points.push(rotate(inner_c + Vec2::new(a.cos(), a.sin()) * r_in));
+            }
+            painter.add(egui::Shape::Path(egui::epaint::PathShape {
+                points,
+                closed: true,
+                fill: color,
+                stroke: Stroke::NONE.into(),
+            }));
+        }
+        Icon::Monitor => {
+            let screen = Rect::from_min_max(
+                Pos2::new(c.x - 10.5 * s, c.y - 9.0 * s),
+                Pos2::new(c.x + 10.5 * s, c.y + 5.0 * s),
+            );
+            painter.rect_stroke(
+                screen,
+                2.5 * s,
+                Stroke::new(2.8 * s, color),
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y + 5.0 * s), Pos2::new(c.x, c.y + 9.5 * s)],
+                Stroke::new(2.8 * s, color),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - 5.5 * s, c.y + 10.5 * s),
+                    Pos2::new(c.x + 5.5 * s, c.y + 10.5 * s),
+                ],
+                Stroke::new(2.8 * s, color),
+            );
+            painter.circle_filled(Pos2::new(c.x - 5.5 * s, c.y + 10.5 * s), 1.4 * s, color);
+            painter.circle_filled(Pos2::new(c.x + 5.5 * s, c.y + 10.5 * s), 1.4 * s, color);
+        }
+        _ => draw_icon(painter, rect, icon, color),
+    }
 }
 
 /// Icon + label button that can be disabled. A disabled button keeps

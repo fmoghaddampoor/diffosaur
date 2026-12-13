@@ -190,9 +190,12 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   categorie in un **elenco a sinistra** (**Appearance**, **Diff**,
   **Shortcuts**: icona+etichetta, categoria selezionata evidenziata,
   tooltip); a destra il pannello con i settings modificabili della
-  categoria scelta: **Appearance** (tema Light/Dark/System), **Diff**
-  (vista Unified/Side-by-side, righe di contesto 3/10/25, hide
-  whitespace, hide viewed files), **Shortcuts**
+  categoria scelta: **Appearance** (tema Light/Dark/System, pulsanti
+  con icone grandi e ben visibili — sole con disco e raggi, luna
+  crescente, monitor — selezionato evidenziato), **Diff**
+  (dropdown **View mode** Unified/Side-by-side, dropdown **Context
+  lines** 3/10/25, checkbox **Hide whitespace** e **Hide viewed
+  files**, tutti con icona+etichetta e tooltip), **Shortcuts**
   (elenco completo, es. `T — Toggles dark/light`, `Ctrl+, — Open
   Settings`). Scrivendo nella ricerca si salta al primo setting
   corrispondente in qualsiasi categoria (match evidenziati; click su
