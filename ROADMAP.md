@@ -26,7 +26,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [~] Azure DevOps: commits + changes via REST 7.1, diff generati dai contenuti con `similar`, immagini via items; da verificare end-to-end con org/PAT reali (test unitari sulle fixture JSON)
 - [x] Token opzionali GitHub/GitLab/Azure PAT: solo in memoria di sessione, mai su disco/log
 - [x] Lista commit stile Azure DevOps (hash breve, autore, data, oggetto, conteggio, tab Commits)
-- [~] Click su un commit: selezione e dettaglio; caricamento diff del singolo commit da fare
+- [x] Click su un commit: carica il diff del singolo commit (genitore → commit; root gestito) per Local/GitHub/GitLab/Azure e sample (sottoinsieme plausibile); pulsante "All changes" con icona+tooltip per tornare al confronto completo; hash genitore/commit dentro i pannelli side-by-side, nessuno Swap in vista commit
 - [x] Immagini PNG/JPEG/GIF/WebP/BMP: before/after side-by-side, slider, toggle; aggiunte/cancellate; placeholder se mancano i byte
 - [x] Anteprima Markdown renderizzata (renderer leggero proprio) per file `.md`, toggle Diff/Preview
 - [~] Whole-file e espansione contesto: contesto 3/10/25 per git locale (e generazione Azure); whole-file da local/GitHub/GitLab/Azure, ricostruito dagli hunk per sample/patch (drag & drop / CLI `--patch`)

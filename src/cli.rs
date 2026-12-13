@@ -317,7 +317,7 @@ pub fn compute_summary(config: &LaunchConfig) -> Result<serde_json::Value, Strin
                 &[
                     "log",
                     "--date=short",
-                    "--format=%h%x1f%an%x1f%ad%x1f%s",
+                    "--format=%H%x1f%P%x1f%h%x1f%an%x1f%ad%x1f%s",
                     &format!("{base}..{head}"),
                 ],
             )

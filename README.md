@@ -160,7 +160,19 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   nasconderli. Lo stato è persistente (file locale sul desktop,
   `localStorage` sul web).
 - **Commit**: tab con hash breve, autore, data e oggetto dei commit tra
-  base e head, come in Azure DevOps.
+  base e head, come in Azure DevOps. **Click su un commit** (hash o
+  oggetto) carica il diff di quel singolo commit (genitore → commit,
+  root incluso) nella vista Diff: Local via `git diff genitore commit`
+  (`git show` per il root), GitHub via `GET /repos/:owner/:repo/commits/:sha`
+  con `Accept: application/vnd.github.diff`, GitLab via
+  `repository/commits/:sha/diff`, Azure via `diffs/commits` con
+  `versionType=commit` (root: `commits/:id/changes`), sample con il
+  sottoinsieme di file di quel commit. In vista commit i pannelli
+  side-by-side mostrano hash genitore/commit al loro interno, lo Swap
+  non è mostrato, e il pulsante **All changes** (icona freccia indietro
+  + tooltip, sopra i pannelli e nella tab Commits) torna al confronto
+  completo tra branch. Prev/Next per hunk, dropdown All files/Single
+  file e ricerca funzionano come nel confronto completo.
 - **Immagini** PNG/JPEG/GIF/WebP/BMP cambiate: before/after
   side-by-side, slider, toggle; gestite aggiunte/cancellazioni.
   I byte arrivano da `git show ref:path` (locale), contents API raw
@@ -286,16 +298,18 @@ args = ["mcp"]
   template literal sono approssimati.
 - **Contesto espanso**: solo git locale (e generazione Azure); le API
   compare di GitHub/GitLab restituiscono contesto fisso.
-- **Click su un commit**: mostra il dettaglio; per ispezionarlo usa
-  Compare con gli hash come base/head (caricamento per-commit in roadmap).
+- **Diff per-commit Azure**: implementato sulle forme documentate
+  dell'API 7.1 (`diffs/commits`/`commits/:id/changes`, contenuti con
+  `versionType=commit`), non ancora verificato end-to-end con
+  org/PAT reali, come il resto del provider Azure.
 - **GitLab self-hosted nel browser**: l'istanza deve permettere CORS
   verso l'origine della pagina.
 - **VS Code**: solo locale desktop e link github.dev per GitHub.
 
 ## Prossimi passi
 
-Syntax highlighting più ricco (tree-sitter), diff per-commit dalla lista
-commit, commenti inline stile review, virtualizzazione anche per le
+Syntax highlighting più ricco (tree-sitter), commenti inline stile
+review, virtualizzazione anche per le
 viste speciali, verifica Azure end-to-end, build web pubblicata con
 deep link pronti da condividere.
 

@@ -15,7 +15,9 @@ use crate::diff::{
     parse_unified_diff, CommitInfo, DiffLine, FileDiff, FileStatus, LineKind, ParsedDiff,
 };
 use crate::markdown::render_markdown;
-use crate::sample::{sample_commits, sample_logo_pixels, SAMPLE_DIFF, SAMPLE_TITLE};
+use crate::sample::{
+    sample_commit_files, sample_commits, sample_logo_pixels, SAMPLE_DIFF, SAMPLE_TITLE,
+};
 use crate::syntax::{find_ranges, tokenize, word_diff_ranges, Language, SyntaxColors};
 use crate::theme::Palette;
 
@@ -123,6 +125,17 @@ enum DiffOrigin {
     },
 }
 
+/// The diff on screen is one commit's changes (not the whole branch
+/// comparison). `branch_origin` in the app remembers where Back goes.
+#[derive(Debug, Clone)]
+struct CommitView {
+    index: usize,
+    short_hash: String,
+    subject: String,
+    /// Short parent hash, or "(root)" for a root commit.
+    parent_label: String,
+}
+
 #[derive(Debug, Clone)]
 struct DecodedImage {
     width: u32,
@@ -165,7 +178,14 @@ enum FetchMsg {
     AzureChanges {
         label: String,
         origin: DiffOrigin,
+        commit: Option<CommitView>,
         result: Result<Vec<AzureChange>, String>,
+    },
+    CommitDiff {
+        view: CommitView,
+        label: String,
+        origin: DiffOrigin,
+        result: Result<String, String>,
     },
     AzureFileContent {
         index: usize,
@@ -188,6 +208,7 @@ pub struct AzureChange {
 struct AzurePending {
     label: String,
     origin: DiffOrigin,
+    commit: Option<CommitView>,
     changes: Vec<AzureChange>,
     base_contents: HashMap<usize, Result<Vec<u8>, String>>,
     head_contents: HashMap<usize, Result<Vec<u8>, String>>,
@@ -250,6 +271,10 @@ pub struct DiffViewerApp {
     diff: ParsedDiff,
     commits: Vec<CommitInfo>,
     selected_commit: Option<usize>,
+    /// Some while the shown diff is a single commit's changes.
+    commit_view: Option<CommitView>,
+    /// Origin of the full branch comparison, for Back from a commit.
+    branch_origin: Option<DiffOrigin>,
     origin: DiffOrigin,
     // Review state
     selected: Option<usize>,
@@ -337,6 +362,8 @@ impl Default for DiffViewerApp {
             diff: ParsedDiff::default(),
             commits: Vec::new(),
             selected_commit: None,
+            commit_view: None,
+            branch_origin: None,
             origin: DiffOrigin::Sample,
             selected: None,
             filter: String::new(),
@@ -494,12 +521,19 @@ impl DiffViewerApp {
     fn load_sample(&mut self) {
         self.commits = sample_commits();
         self.selected_commit = None;
+        self.branch_origin = None;
         self.set_diff(
             SAMPLE_DIFF.to_owned(),
             SAMPLE_TITLE.to_owned(),
             DiffOrigin::Sample,
         );
-        // Synthetic before/after pixels so the image viewer works offline.
+        self.inject_sample_logo();
+        self.status.clear();
+    }
+
+    /// Synthetic before/after pixels so the sample image viewer works
+    /// offline (full sample diff and the logo commit's subset alike).
+    fn inject_sample_logo(&mut self) {
         if let Some(idx) = self.diff.files.iter().position(FileDiff::is_image) {
             let (w, h, before, after) = sample_logo_pixels();
             self.images.insert(
@@ -519,11 +553,18 @@ impl DiffViewerApp {
                 },
             );
         }
-        self.status.clear();
     }
 
     fn set_diff(&mut self, text: String, title: String, origin: DiffOrigin) {
-        self.diff = parse_unified_diff(&text);
+        let parsed = parse_unified_diff(&text);
+        self.set_parsed_diff(parsed, title, origin);
+    }
+
+    fn set_parsed_diff(&mut self, parsed: ParsedDiff, title: String, origin: DiffOrigin) {
+        self.diff = parsed;
+        // A fresh diff is the branch comparison unless the caller
+        // (single-commit loading) marks it as a commit view after.
+        self.commit_view = None;
         self.title = title;
         self.origin = origin;
         self.selected = None;
@@ -803,10 +844,32 @@ impl DiffViewerApp {
                 FetchMsg::AzureChanges {
                     label,
                     origin,
+                    commit,
                     result,
                 } => match result {
-                    Ok(changes) => self.start_azure_content_fetches(ctx, label, origin, changes),
-                    Err(e) => self.error = Some(e),
+                    Ok(changes) => {
+                        self.start_azure_content_fetches(ctx, label, origin, commit, changes)
+                    }
+                    Err(e) => {
+                        self.status.clear();
+                        self.error = Some(e);
+                    }
+                },
+                FetchMsg::CommitDiff {
+                    view,
+                    label,
+                    origin,
+                    result,
+                } => match result {
+                    Ok(text) => {
+                        self.selected_commit = Some(view.index);
+                        self.set_diff(text, label, origin);
+                        self.commit_view = Some(view);
+                    }
+                    Err(e) => {
+                        self.status.clear();
+                        self.error = Some(e);
+                    }
                 },
                 FetchMsg::AzureFileContent {
                     index,
@@ -924,6 +987,285 @@ impl DiffViewerApp {
         }
     }
 
+    /// Clicking a commit loads that single commit's diff (parent ->
+    /// commit) into the Diff view. The full branch comparison stays
+    /// one Back click away (`branch_origin`).
+    fn open_commit_diff(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(commit) = self.commits.get(index).cloned() else {
+            return;
+        };
+        self.selected_commit = Some(index);
+        self.error = None;
+        self.status.clear();
+        if self.commit_view.is_none() {
+            // Remember the branch comparison we are leaving; clicking
+            // another commit from inside a commit view keeps it.
+            self.branch_origin = Some(self.origin.clone());
+        }
+        let parent = commit.parents.first().cloned().unwrap_or_default();
+        let view = CommitView {
+            index,
+            short_hash: commit.short_hash.clone(),
+            subject: commit.subject.clone(),
+            parent_label: if parent.is_empty() {
+                "(root)".to_owned()
+            } else {
+                parent.chars().take(7).collect()
+            },
+        };
+        let label = format!("{} {}", commit.short_hash, commit.subject);
+        match self.origin.clone() {
+            DiffOrigin::Sample => {
+                let keep = sample_commit_files(index);
+                let mut parsed = parse_unified_diff(SAMPLE_DIFF);
+                parsed.files.retain(|f| keep.contains(&f.display_path()));
+                self.set_parsed_diff(parsed, label, DiffOrigin::Sample);
+                self.commit_view = Some(view);
+                self.inject_sample_logo();
+            }
+            DiffOrigin::Patch => {
+                self.error = Some("A dropped patch has no commits to inspect.".to_owned());
+            }
+            DiffOrigin::Local { repo, .. } => {
+                let context_arg = format!("-U{}", self.context_lines);
+                let mut args = vec!["diff", "--no-color", &context_arg];
+                if self.ignore_whitespace {
+                    args.push("-w");
+                }
+                // Root commit: diff against the empty tree via show.
+                let result = if parent.is_empty() {
+                    let mut show_args = vec!["show", "--format=", "--no-color", &context_arg];
+                    if self.ignore_whitespace {
+                        show_args.push("-w");
+                    }
+                    show_args.push(&commit.hash);
+                    run_git(&repo, &show_args)
+                } else {
+                    args.push(&parent);
+                    args.push(&commit.hash);
+                    run_git(&repo, &args)
+                };
+                match result {
+                    Ok(text) => {
+                        self.set_diff(
+                            text,
+                            label,
+                            DiffOrigin::Local {
+                                repo,
+                                base: parent,
+                                head: commit.hash.clone(),
+                            },
+                        );
+                        self.commit_view = Some(view);
+                    }
+                    Err(e) => self.error = Some(format!("git diff for commit failed: {e}")),
+                }
+            }
+            DiffOrigin::GitHub { owner_repo, .. } => {
+                self.pending += 1;
+                self.status = format!("Loading commit {}…", commit.short_hash);
+                let url = format!(
+                    "https://api.github.com/repos/{}/commits/{}",
+                    owner_repo,
+                    percent_encode(&commit.hash)
+                );
+                let mut request = ehttp::Request::get(url);
+                request
+                    .headers
+                    .insert("Accept", "application/vnd.github.diff");
+                request.headers.insert("X-GitHub-Api-Version", "2022-11-28");
+                request.headers.insert("User-Agent", "diffosaur");
+                if !self.gh_token.trim().is_empty() {
+                    request
+                        .headers
+                        .insert("Authorization", format!("Bearer {}", self.gh_token.trim()));
+                }
+                let origin = DiffOrigin::GitHub {
+                    owner_repo,
+                    base: parent,
+                    head: commit.hash.clone(),
+                };
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                ehttp::fetch(request, move |result| {
+                    let text = result
+                        .map_err(|e| format!("GitHub request failed: {e}"))
+                        .and_then(|resp| {
+                            if resp.ok {
+                                resp.text()
+                                    .map(str::to_owned)
+                                    .ok_or_else(|| "GitHub returned a non-UTF-8 diff".to_owned())
+                            } else {
+                                Err(github_error(&resp))
+                            }
+                        });
+                    let _ = tx.send(FetchMsg::CommitDiff {
+                        view,
+                        label,
+                        origin,
+                        result: text,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+            DiffOrigin::GitLab {
+                instance, project, ..
+            } => {
+                self.pending += 1;
+                self.status = format!("Loading commit {}…", commit.short_hash);
+                let url = format!(
+                    "{}/api/v4/projects/{}/repository/commits/{}/diff",
+                    instance,
+                    percent_encode(&project),
+                    percent_encode(&commit.hash)
+                );
+                let mut request = ehttp::Request::get(url);
+                request.headers.insert("Accept", "application/json");
+                request.headers.insert("User-Agent", "diffosaur");
+                if !self.gl_token.trim().is_empty() {
+                    request
+                        .headers
+                        .insert("PRIVATE-TOKEN", self.gl_token.trim());
+                }
+                let origin = DiffOrigin::GitLab {
+                    instance,
+                    project,
+                    base: parent,
+                    head: commit.hash.clone(),
+                };
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                ehttp::fetch(request, move |result| {
+                    let text = result
+                        .map_err(|e| format!("GitLab request failed: {e}"))
+                        .and_then(|resp| {
+                            if resp.ok {
+                                parse_gitlab_commit_diff(&resp.bytes)
+                            } else {
+                                Err(provider_http_error("GitLab", &resp))
+                            }
+                        });
+                    let _ = tx.send(FetchMsg::CommitDiff {
+                        view,
+                        label,
+                        origin,
+                        result: text,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+            DiffOrigin::Azure {
+                org, project, repo, ..
+            } => {
+                self.pending += 1;
+                self.status = format!("Loading commit {}…", commit.short_hash);
+                let base_url = azure_base_url(&org, &project, &repo);
+                let url = if parent.is_empty() {
+                    // Root commit: its own change list.
+                    format!(
+                        "{}/commits/{}/changes?api-version=7.1",
+                        base_url,
+                        percent_encode(&commit.hash)
+                    )
+                } else {
+                    format!(
+                        "{}/diffs/commits?baseVersion={}&baseVersionType=commit&targetVersion={}&targetVersionType=commit&api-version=7.1",
+                        base_url,
+                        percent_encode(&parent),
+                        percent_encode(&commit.hash)
+                    )
+                };
+                let request = self.azure_request(url);
+                let origin = DiffOrigin::Azure {
+                    org,
+                    project,
+                    repo,
+                    base: parent,
+                    head: commit.hash.clone(),
+                };
+                let tx = self.tx.clone();
+                let ctx = ctx.clone();
+                ehttp::fetch(request, move |result| {
+                    let parsed = result
+                        .map_err(|e| format!("Azure DevOps request failed: {e}"))
+                        .and_then(|resp| {
+                            if resp.ok {
+                                parse_azure_changes(&resp.bytes)
+                            } else {
+                                Err(provider_http_error("Azure DevOps", &resp))
+                            }
+                        });
+                    let _ = tx.send(FetchMsg::AzureChanges {
+                        label,
+                        origin,
+                        commit: Some(view),
+                        result: parsed,
+                    });
+                    ctx.request_repaint();
+                });
+            }
+        }
+    }
+
+    /// Back from a single-commit diff to the full branch comparison
+    /// (re-runs that comparison from its saved origin, so edited
+    /// input fields cannot hijack it).
+    fn back_to_branch_compare(&mut self, ctx: &egui::Context) {
+        let Some(origin) = self.branch_origin.clone() else {
+            return;
+        };
+        match origin {
+            DiffOrigin::Sample => self.load_sample(),
+            DiffOrigin::Patch => {}
+            DiffOrigin::Local { repo, base, head } => {
+                self.mode = SourceMode::Local;
+                self.repo_path = repo;
+                self.local_base = base;
+                self.local_head = head;
+                self.run_local_compare();
+            }
+            DiffOrigin::GitHub {
+                owner_repo,
+                base,
+                head,
+            } => {
+                self.mode = SourceMode::GitHub;
+                self.gh_owner_repo = owner_repo;
+                self.gh_base = base;
+                self.gh_head = head;
+                self.run_github_compare(ctx);
+            }
+            DiffOrigin::GitLab {
+                instance,
+                project,
+                base,
+                head,
+            } => {
+                self.mode = SourceMode::GitLab;
+                self.gl_instance = instance;
+                self.gl_project = project;
+                self.gl_base = base;
+                self.gl_head = head;
+                self.run_gitlab_compare(ctx);
+            }
+            DiffOrigin::Azure {
+                org,
+                project,
+                repo,
+                base,
+                head,
+            } => {
+                self.mode = SourceMode::Azure;
+                self.az_org = org;
+                self.az_project = project;
+                self.az_repo = repo;
+                self.az_base = base;
+                self.az_head = head;
+                self.run_azure_compare(ctx);
+            }
+        }
+    }
+
     fn run_local_compare(&mut self) {
         #[cfg(target_arch = "wasm32")]
         {
@@ -969,7 +1311,7 @@ impl DiffViewerApp {
                         &[
                             "log",
                             "--date=short",
-                            "--format=%h%x1f%an%x1f%ad%x1f%s",
+                            "--format=%H%x1f%P%x1f%h%x1f%an%x1f%ad%x1f%s",
                             &log_range,
                         ],
                     ) {
@@ -1226,11 +1568,10 @@ impl DiffViewerApp {
     }
 
     fn azure_base_url(&self) -> String {
-        format!(
-            "https://dev.azure.com/{}/{}/_apis/git/repositories/{}",
-            percent_encode(self.az_org.trim()),
-            percent_encode(self.az_project.trim()),
-            percent_encode(self.az_repo.trim())
+        azure_base_url(
+            self.az_org.trim(),
+            self.az_project.trim(),
+            self.az_repo.trim(),
         )
     }
 
@@ -1300,6 +1641,7 @@ impl DiffViewerApp {
                 let _ = tx.send(FetchMsg::AzureChanges {
                     label,
                     origin,
+                    commit: None,
                     result: parsed,
                 });
                 ctx.request_repaint();
@@ -1341,29 +1683,52 @@ impl DiffViewerApp {
         ctx: &egui::Context,
         label: String,
         origin: DiffOrigin,
+        commit: Option<CommitView>,
         changes: Vec<AzureChange>,
     ) {
-        let (base, head) = match &origin {
-            DiffOrigin::Azure { base, head, .. } => (base.clone(), head.clone()),
+        let (base_url, base, head) = match &origin {
+            DiffOrigin::Azure {
+                org,
+                project,
+                repo,
+                base,
+                head,
+            } => (
+                azure_base_url(org, project, repo),
+                base.clone(),
+                head.clone(),
+            ),
             _ => return,
+        };
+        // A single-commit diff addresses contents by commit id; the
+        // branch comparison by branch name. Root commit: no base side.
+        let (base_version_type, head_version_type) = if commit.is_some() {
+            ("commit", "commit")
+        } else {
+            ("branch", "branch")
         };
         let mut remaining = 0usize;
         for (index, change) in changes.iter().enumerate() {
-            let sides: &[(Side, &str)] = if change.change_type.contains("add") {
-                &[(Side::Head, &head)]
-            } else if change.change_type.contains("delete") {
-                &[(Side::Base, &base)]
-            } else {
-                &[(Side::Base, &base), (Side::Head, &head)]
-            };
-            for (side, branch) in sides {
+            let sides: &[(Side, &str, &str)] =
+                if base.is_empty() || change.change_type.contains("add") {
+                    &[(Side::Head, &head, head_version_type)]
+                } else if change.change_type.contains("delete") {
+                    &[(Side::Base, &base, base_version_type)]
+                } else {
+                    &[
+                        (Side::Base, &base, base_version_type),
+                        (Side::Head, &head, head_version_type),
+                    ]
+                };
+            for (side, branch, version_type) in sides {
                 remaining += 1;
                 self.pending += 1;
                 let url = format!(
-                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType=branch&includeContent=true&$format=octetStream&api-version=7.1",
-                    self.azure_base_url(),
+                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType={}&includeContent=true&$format=octetStream&api-version=7.1",
+                    base_url,
                     percent_encode(&change.path),
-                    percent_encode(branch)
+                    percent_encode(branch),
+                    version_type
                 );
                 let mut request = self.azure_request(url);
                 request.headers.insert("Accept", "application/octet-stream");
@@ -1392,6 +1757,7 @@ impl DiffViewerApp {
         self.azure_pending = Some(AzurePending {
             label,
             origin,
+            commit,
             changes,
             base_contents: HashMap::new(),
             head_contents: HashMap::new(),
@@ -1448,6 +1814,10 @@ impl DiffViewerApp {
             ));
         }
         self.set_diff(text, pending.label, pending.origin);
+        if let Some(view) = pending.commit {
+            self.selected_commit = Some(view.index);
+            self.commit_view = Some(view);
+        }
         for (index, base, head) in image_data {
             self.images.insert(
                 index,
@@ -1544,13 +1914,25 @@ impl DiffViewerApp {
                 }
                 self.spawn_text_fetch(ctx, file_idx, request, "GitLab");
             }
-            DiffOrigin::Azure { base, head, .. } => {
+            DiffOrigin::Azure {
+                org,
+                project,
+                repo,
+                base,
+                head,
+            } => {
                 let branch = if deleted { base } else { head };
+                let version_type = if self.commit_view.is_some() {
+                    "commit"
+                } else {
+                    "branch"
+                };
                 let url = format!(
-                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType=branch&includeContent=true&$format=octetStream&api-version=7.1",
-                    self.azure_base_url(),
+                    "{}/items?path={}&versionDescriptor.version={}&versionDescriptor.versionType={}&includeContent=true&$format=octetStream&api-version=7.1",
+                    azure_base_url(&org, &project, &repo),
                     percent_encode(&format!("/{path}")),
-                    percent_encode(&branch)
+                    percent_encode(&branch),
+                    version_type
                 );
                 let request = self.azure_request(url);
                 self.spawn_text_fetch(ctx, file_idx, request, "Azure DevOps");
@@ -1664,7 +2046,7 @@ impl DiffViewerApp {
                 &format!("Commits ({})", self.commits.len()),
                 self.tab == MainTab::Commits,
             )
-            .on_hover_text("Show all commits between base and head")
+            .on_hover_text("Show all commits between base and head; click a commit to see its diff")
             .clicked()
             {
                 self.tab = MainTab::Commits;
@@ -2026,7 +2408,11 @@ impl DiffViewerApp {
             });
             if context_changed {
                 if self.mode == SourceMode::Local {
-                    self.run_local_compare();
+                    if let Some(view) = self.commit_view.clone() {
+                        self.open_commit_diff(&ctx, view.index);
+                    } else {
+                        self.run_local_compare();
+                    }
                 } else {
                     self.status =
                         "Context lines apply to local git diff (and Azure diff generation); \
@@ -2283,20 +2669,37 @@ impl DiffViewerApp {
     }
     fn commits_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
+        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             icon_label(ui, &palette, Icon::Commit);
             ui.heading(format!("Commits ({})", self.commits.len()));
+            if let Some(view) = self.commit_view.clone() {
+                if icon_button(ui, &palette, Icon::Back, "All changes", false)
+                    .on_hover_text(format!(
+                        "Back to the full branch comparison (now showing commit {}: {})",
+                        view.short_hash, view.subject
+                    ))
+                    .clicked()
+                {
+                    self.back_to_branch_compare(&ctx);
+                }
+            }
         });
         if self.commits.is_empty() {
             ui.colored_label(palette.muted, "No commits");
             return;
         }
         let commits = self.commits.clone();
+        let mut open: Option<usize> = None;
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 for (i, commit) in commits.iter().enumerate() {
                     let selected = self.selected_commit == Some(i);
+                    let tooltip = format!(
+                        "Show the diff of commit {} ({})",
+                        commit.short_hash, commit.subject
+                    );
                     ui.horizontal_wrapped(|ui| {
                         icon_label(ui, &palette, Icon::Commit);
                         if ui
@@ -2306,15 +2709,18 @@ impl DiffViewerApp {
                                     .font(FontId::monospace(13.0))
                                     .color(palette.link),
                             )
-                            .on_hover_text(format!(
-                                "Select commit {} ({})",
-                                commit.short_hash, commit.subject
-                            ))
+                            .on_hover_text(&tooltip)
                             .clicked()
                         {
-                            self.selected_commit = Some(i);
+                            open = Some(i);
                         }
-                        ui.strong(&commit.subject);
+                        if ui
+                            .selectable_label(selected, RichText::new(&commit.subject).strong())
+                            .on_hover_text(&tooltip)
+                            .clicked()
+                        {
+                            open = Some(i);
+                        }
                     });
                     ui.colored_label(
                         palette.muted,
@@ -2322,14 +2728,10 @@ impl DiffViewerApp {
                     );
                     ui.separator();
                 }
-                if let Some(i) = self.selected_commit {
-                    if let Some(c) = commits.get(i) {
-                        ui.add_space(6.0);
-                        ui.strong("Selected commit");
-                        ui.label(format!("{} — {}", c.short_hash, c.subject));
-                    }
-                }
             });
+        if let Some(i) = open {
+            self.open_commit_diff(&ctx, i);
+        }
     }
 }
 
@@ -2409,14 +2811,38 @@ impl DiffViewerApp {
         // are NOT repeated in this strip: each side-by-side panel
         // shows its branch inside its own header, below the strip.
         {
+            // Single-commit view: panel headers show parent -> commit
+            // short hashes inside the panels (no branch names above
+            // the panels, no swap: Back returns to the comparison).
+            let commit_view = self.commit_view.clone();
             let branches = if self.view_mode == ViewMode::Split {
-                self.loaded_branches()
+                match &commit_view {
+                    Some(view) => Some((view.parent_label.clone(), view.short_hash.clone())),
+                    None => self.loaded_branches(),
+                }
             } else {
                 None
             };
             let ctx = ui.ctx().clone();
-            let (swap_clicked, nav_delta) =
-                panel_header_ui(ui, branches.is_some(), &palette, self.split_ratio);
+            let center_label = commit_view.as_ref().map(|view| {
+                let subject: String = view.subject.chars().take(60).collect();
+                if view.subject.chars().count() > 60 {
+                    format!("{} {subject}…", view.short_hash)
+                } else {
+                    format!("{} {subject}", view.short_hash)
+                }
+            });
+            let (swap_clicked, nav_delta, back_clicked) = panel_header_ui(
+                ui,
+                branches.is_some() && commit_view.is_none(),
+                center_label.as_deref(),
+                &palette,
+                self.split_ratio,
+            );
+            if back_clicked {
+                self.back_to_branch_compare(&ctx);
+                return;
+            }
             if swap_clicked {
                 self.swap_loaded_branches(&ctx);
                 return;
@@ -3895,6 +4321,7 @@ enum Icon {
     EyeOff,
     Branch,
     Key,
+    Back,
 }
 
 fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -4107,6 +4534,15 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 painter.circle_filled(pos, 2.0, color);
             }
         }
+        Icon::Back => {
+            // Arrow returning left, with a short stem.
+            painter.line_segment(
+                [Pos2::new(r, c.y), Pos2::new(l + 2.0, c.y)],
+                Stroke::new(2.0, color),
+            );
+            painter.line_segment([Pos2::new(l + 2.0, c.y), Pos2::new(l + 7.0, t + 1.0)], st);
+            painter.line_segment([Pos2::new(l + 2.0, c.y), Pos2::new(l + 7.0, b - 1.0)], st);
+        }
         Icon::Key => {
             painter.circle_stroke(Pos2::new(c.x - 2.5, c.y - 2.5), 3.5, st);
             painter.line_segment(
@@ -4257,13 +4693,15 @@ fn nav_button_width(ui: &egui::Ui, label: &str) -> f32 {
 fn panel_header_ui(
     ui: &mut egui::Ui,
     has_branches: bool,
+    center_label: Option<&str>,
     palette: &Palette,
     split_ratio: f32,
-) -> (bool, isize) {
+) -> (bool, isize, bool) {
     const SWAP_W: f32 = 36.0;
     const EDGE: f32 = 10.0;
     let mut swap_clicked = false;
     let mut nav_delta = 0;
+    let mut back_clicked = false;
     egui::Frame::new()
         .fill(palette.panel_bg)
         .stroke(Stroke::new(1.0, palette.border))
@@ -4272,7 +4710,10 @@ fn panel_header_ui(
         .inner_margin(Margin::symmetric(0, 6))
         .show(ui, |ui| {
             let total = ui.available_width();
-            let prev_w = nav_button_width(ui, "Prev file");
+            let mut left_w = nav_button_width(ui, "Prev file");
+            if center_label.is_some() {
+                left_w += 8.0 + nav_button_width(ui, "All changes");
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
                 // Prev: far left, before the diff.
@@ -4283,11 +4724,24 @@ fn panel_header_ui(
                 {
                     nav_delta = -1;
                 }
+                // Single-commit view: Back to the full branch
+                // comparison, then which commit this is.
+                if let Some(label) = center_label {
+                    ui.add_space(8.0);
+                    if icon_button(ui, palette, Icon::Back, "All changes", false)
+                        .on_hover_text("Back to the full branch comparison")
+                        .clicked()
+                    {
+                        back_clicked = true;
+                    }
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(label).color(palette.muted));
+                }
                 if has_branches {
                     // Swap centered exactly on the panel divider, with
                     // breathing room on both sides.
                     let divider = total * split_ratio.clamp(0.2, 0.8);
-                    let spacer = (divider - SWAP_W / 2.0 - EDGE - prev_w).max(18.0);
+                    let spacer = (divider - SWAP_W / 2.0 - EDGE - left_w).max(18.0);
                     ui.add_space(spacer);
                     if swap_button(ui, true, palette)
                         .on_hover_text(
@@ -4315,7 +4769,7 @@ fn panel_header_ui(
                 );
             });
         });
-    (swap_clicked, nav_delta)
+    (swap_clicked, nav_delta, back_clicked)
 }
 
 /// Branch name inside each side-by-side panel, at the top of the
@@ -4337,12 +4791,12 @@ fn panel_branch_headers_ui(
         (
             Rect::from_min_max(rect.min, Pos2::new(rect.min.x + divider - 1.0, rect.max.y)),
             base,
-            "Base branch",
+            "Base",
         ),
         (
             Rect::from_min_max(Pos2::new(rect.min.x + divider + 1.0, rect.min.y), rect.max),
             head,
-            "Head branch",
+            "Head",
         ),
     ];
     for (i, (panel, branch, role)) in panels.into_iter().enumerate() {
@@ -4582,6 +5036,15 @@ fn pair_hunk_indices(hunk: &crate::diff::Hunk) -> Vec<(Option<usize>, Option<usi
     rows
 }
 
+pub fn azure_base_url(org: &str, project: &str, repo: &str) -> String {
+    format!(
+        "https://dev.azure.com/{}/{}/_apis/git/repositories/{}",
+        percent_encode(org),
+        percent_encode(project),
+        percent_encode(repo)
+    )
+}
+
 pub fn percent_encode(input: &str) -> String {
     let mut out = String::new();
     for byte in input.bytes() {
@@ -4711,6 +5174,12 @@ pub fn parse_git_log(text: &str) -> Vec<CommitInfo> {
         .filter_map(|line| {
             let mut parts = line.split('\u{1f}');
             Some(CommitInfo {
+                hash: parts.next()?.to_owned(),
+                parents: parts
+                    .next()?
+                    .split_whitespace()
+                    .map(str::to_owned)
+                    .collect(),
                 short_hash: parts.next()?.to_owned(),
                 author: parts.next()?.to_owned(),
                 date: parts.next()?.to_owned(),
@@ -4755,7 +5224,19 @@ pub fn parse_github_commits(bytes: &[u8]) -> Result<Vec<CommitInfo>, String> {
                 .unwrap_or("")
                 .to_owned();
             CommitInfo {
+                hash: sha.to_owned(),
                 short_hash: sha.chars().take(7).collect(),
+                parents: c
+                    .get("parents")
+                    .and_then(|p| p.as_array())
+                    .map(|parents| {
+                        parents
+                            .iter()
+                            .filter_map(|p| p.get("sha").and_then(|s| s.as_str()))
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 author,
                 date,
                 subject,
@@ -4764,67 +5245,87 @@ pub fn parse_github_commits(bytes: &[u8]) -> Result<Vec<CommitInfo>, String> {
         .collect())
 }
 
+/// GitLab diff objects (compare `diffs` array, or the commit-diff
+/// endpoint's top-level array) -> unified diff text.
+fn gitlab_diffs_to_text(diffs: &[serde_json::Value]) -> String {
+    let mut text = String::new();
+    for diff in diffs {
+        let old_path = diff.get("old_path").and_then(|p| p.as_str()).unwrap_or("");
+        let new_path = diff
+            .get("new_path")
+            .and_then(|p| p.as_str())
+            .unwrap_or(old_path);
+        let new_file = diff
+            .get("new_file")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        let deleted = diff
+            .get("deleted_file")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        let renamed = diff
+            .get("renamed_file")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false);
+        text.push_str(&format!("diff --git a/{old_path} b/{new_path}\n"));
+        if new_file {
+            text.push_str("new file mode 100644\n");
+        }
+        if deleted {
+            text.push_str("deleted file mode 100644\n");
+        }
+        if renamed {
+            text.push_str(&format!("rename from {old_path}\nrename to {new_path}\n"));
+        }
+        let body = diff.get("diff").and_then(|d| d.as_str()).unwrap_or("");
+        if body.is_empty() {
+            // Binary or mode-only change.
+            text.push_str(&format!(
+                "Binary files a/{old_path} and b/{new_path} differ\n"
+            ));
+        } else {
+            text.push_str(&format!(
+                "--- {}\n+++ {}\n",
+                if new_file {
+                    "/dev/null".to_owned()
+                } else {
+                    format!("a/{old_path}")
+                },
+                if deleted {
+                    "/dev/null".to_owned()
+                } else {
+                    format!("b/{new_path}")
+                }
+            ));
+            text.push_str(body);
+            if !body.ends_with('\n') {
+                text.push('\n');
+            }
+        }
+    }
+    text
+}
+
+/// GitLab single-commit diff API (`repository/commits/:sha/diff`,
+/// a top-level array of diff objects) -> unified diff text.
+pub fn parse_gitlab_commit_diff(bytes: &[u8]) -> Result<String, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("Invalid GitLab JSON: {e}"))?;
+    let diffs = value
+        .as_array()
+        .ok_or("GitLab commit diff response is not an array")?;
+    Ok(gitlab_diffs_to_text(diffs))
+}
+
 /// GitLab compare API -> (unified diff text, commits).
 pub fn parse_gitlab_compare(bytes: &[u8]) -> Result<(String, Vec<CommitInfo>), String> {
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|e| format!("Invalid GitLab JSON: {e}"))?;
-    let mut text = String::new();
-    if let Some(diffs) = value.get("diffs").and_then(|d| d.as_array()) {
-        for diff in diffs {
-            let old_path = diff.get("old_path").and_then(|p| p.as_str()).unwrap_or("");
-            let new_path = diff
-                .get("new_path")
-                .and_then(|p| p.as_str())
-                .unwrap_or(old_path);
-            let new_file = diff
-                .get("new_file")
-                .and_then(|b| b.as_bool())
-                .unwrap_or(false);
-            let deleted = diff
-                .get("deleted_file")
-                .and_then(|b| b.as_bool())
-                .unwrap_or(false);
-            let renamed = diff
-                .get("renamed_file")
-                .and_then(|b| b.as_bool())
-                .unwrap_or(false);
-            text.push_str(&format!("diff --git a/{old_path} b/{new_path}\n"));
-            if new_file {
-                text.push_str("new file mode 100644\n");
-            }
-            if deleted {
-                text.push_str("deleted file mode 100644\n");
-            }
-            if renamed {
-                text.push_str(&format!("rename from {old_path}\nrename to {new_path}\n"));
-            }
-            let body = diff.get("diff").and_then(|d| d.as_str()).unwrap_or("");
-            if body.is_empty() {
-                // Binary or mode-only change.
-                text.push_str(&format!(
-                    "Binary files a/{old_path} and b/{new_path} differ\n"
-                ));
-            } else {
-                text.push_str(&format!(
-                    "--- {}\n+++ {}\n",
-                    if new_file {
-                        "/dev/null".to_owned()
-                    } else {
-                        format!("a/{old_path}")
-                    },
-                    if deleted {
-                        "/dev/null".to_owned()
-                    } else {
-                        format!("b/{new_path}")
-                    }
-                ));
-                text.push_str(body);
-                if !body.ends_with('\n') {
-                    text.push('\n');
-                }
-            }
-        }
-    }
+    let text = value
+        .get("diffs")
+        .and_then(|d| d.as_array())
+        .map(|diffs| gitlab_diffs_to_text(diffs))
+        .unwrap_or_default();
     let commits = value
         .get("commits")
         .and_then(|c| c.as_array())
@@ -4832,11 +5333,27 @@ pub fn parse_gitlab_compare(bytes: &[u8]) -> Result<(String, Vec<CommitInfo>), S
             commits
                 .iter()
                 .map(|c| CommitInfo {
+                    hash: c
+                        .get("id")
+                        .and_then(|s| s.as_str())
+                        .unwrap_or("")
+                        .to_owned(),
                     short_hash: c
                         .get("short_id")
                         .and_then(|s| s.as_str())
                         .unwrap_or("")
                         .to_owned(),
+                    parents: c
+                        .get("parent_ids")
+                        .and_then(|p| p.as_array())
+                        .map(|parents| {
+                            parents
+                                .iter()
+                                .filter_map(|p| p.as_str())
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     author: c
                         .get("author_name")
                         .and_then(|s| s.as_str())
@@ -4905,7 +5422,19 @@ pub fn parse_azure_commits(bytes: &[u8]) -> Result<Vec<CommitInfo>, String> {
         .map(|c| {
             let id = c.get("commitId").and_then(|s| s.as_str()).unwrap_or("");
             CommitInfo {
+                hash: id.to_owned(),
                 short_hash: id.chars().take(7).collect(),
+                parents: c
+                    .get("parents")
+                    .and_then(|p| p.as_array())
+                    .map(|parents| {
+                        parents
+                            .iter()
+                            .filter_map(|p| p.as_str())
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 author: c
                     .get("author")
                     .and_then(|a| a.get("name"))
@@ -5195,13 +5724,15 @@ mod tests {
     #[test]
     fn gitlab_compare_fixture() {
         let json = br#"{
-            "commits": [{"short_id":"abc1234","author_name":"Farzad","authored_date":"2026-12-12T10:00:00+01:00","title":"Fix thing"}],
+            "commits": [{"id":"abc1234full","short_id":"abc1234","parent_ids":["parentfull"],"author_name":"Farzad","authored_date":"2026-12-12T10:00:00+01:00","title":"Fix thing"}],
             "diffs": [{"old_path":"src/a.rs","new_path":"src/a.rs","new_file":false,"deleted_file":false,"renamed_file":false,
                        "diff":"@@ -1 +1 @@\n-old\n+new\n"}]
         }"#;
         let (text, commits) = parse_gitlab_compare(json).unwrap();
         assert_eq!(commits.len(), 1);
         assert_eq!(commits[0].subject, "Fix thing");
+        assert_eq!(commits[0].hash, "abc1234full");
+        assert_eq!(commits[0].parents, vec!["parentfull".to_owned()]);
         let parsed = parse_unified_diff(&text);
         assert_eq!(parsed.files.len(), 1);
         assert_eq!(parsed.files[0].additions(), 1);
@@ -5217,15 +5748,76 @@ mod tests {
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].path, "/src/a.rs");
         let commits = parse_azure_commits(
-            br#"{"value":[{"commitId":"1234567890","author":{"name":"Farzad","date":"2026-12-12T10:00:00Z"},"comment":"Subject\n\nBody"}]}"#,
+            br#"{"value":[{"commitId":"1234567890","parents":["0987654321"],"author":{"name":"Farzad","date":"2026-12-12T10:00:00Z"},"comment":"Subject\n\nBody"}]}"#,
         )
         .unwrap();
         assert_eq!(commits[0].short_hash, "1234567");
+        assert_eq!(commits[0].hash, "1234567890");
+        assert_eq!(commits[0].parents, vec!["0987654321".to_owned()]);
         assert_eq!(commits[0].subject, "Subject");
         let diff = make_unified_diff("src/a.rs", "old\n", "new\n", 3, false, false);
         let parsed = parse_unified_diff(&diff);
         assert_eq!(parsed.files[0].additions(), 1);
         assert_eq!(parsed.files[0].deletions(), 1);
+    }
+
+    #[test]
+    fn git_log_and_github_commits_carry_hash_and_parents() {
+        let log = "aaaa1111\u{1f}bbbb2222 cccc3333\u{1f}aaaa111\u{1f}Farzad\u{1f}2026-12-12\u{1f}Merge thing\n\
+                   dddd4444\u{1f}\u{1f}dddd444\u{1f}Farzad\u{1f}2026-12-11\u{1f}Root commit\n";
+        let commits = parse_git_log(log);
+        assert_eq!(commits.len(), 2);
+        assert_eq!(commits[0].hash, "aaaa1111");
+        assert_eq!(
+            commits[0].parents,
+            vec!["bbbb2222".to_owned(), "cccc3333".to_owned()]
+        );
+        assert!(commits[1].parents.is_empty(), "root commit has no parents");
+
+        let json = br#"{"commits":[{"sha":"deadbeefcafe","parents":[{"sha":"parentone"}],
+            "commit":{"author":{"name":"Farzad","date":"2026-12-12T10:00:00Z"},"message":"Subject\n\nBody"}}]}"#;
+        let commits = parse_github_commits(json).unwrap();
+        assert_eq!(commits[0].hash, "deadbeefcafe");
+        assert_eq!(commits[0].short_hash, "deadbee");
+        assert_eq!(commits[0].parents, vec!["parentone".to_owned()]);
+        assert_eq!(commits[0].subject, "Subject");
+    }
+
+    #[test]
+    fn gitlab_commit_diff_fixture() {
+        // Top-level array, like repository/commits/:sha/diff.
+        let json = br#"[{"old_path":"src/a.rs","new_path":"src/a.rs","new_file":false,"deleted_file":false,"renamed_file":false,
+                         "diff":"@@ -1 +1 @@\n-old\n+new\n"},
+                        {"old_path":"logo.png","new_path":"logo.png","new_file":false,"deleted_file":false,"renamed_file":false,
+                         "diff":""}]"#;
+        let text = parse_gitlab_commit_diff(json).unwrap();
+        let parsed = parse_unified_diff(&text);
+        assert_eq!(parsed.files.len(), 2);
+        assert_eq!(parsed.files[0].additions(), 1);
+        assert_eq!(parsed.files[0].deletions(), 1);
+        assert!(parsed.files[1].binary);
+        assert!(parse_gitlab_commit_diff(br#"{"message":"404"}"#).is_err());
+    }
+
+    #[test]
+    fn sample_commits_load_file_subsets() {
+        let commits = sample_commits();
+        assert_eq!(commits.len(), 3);
+        // Parent chain matches the sample order (newest first).
+        assert_eq!(commits[0].parents, vec![commits[1].hash.clone()]);
+        assert_eq!(commits[1].parents, vec![commits[2].hash.clone()]);
+        assert!(commits[2].parents.is_empty());
+        let full = parse_unified_diff(SAMPLE_DIFF);
+        for (i, _) in commits.iter().enumerate() {
+            let keep = sample_commit_files(i);
+            let subset: Vec<&str> = full
+                .files
+                .iter()
+                .map(|f| f.display_path())
+                .filter(|path| keep.contains(path))
+                .collect();
+            assert_eq!(subset.len(), keep.len(), "commit {i} subset is not empty");
+        }
     }
 
     #[test]

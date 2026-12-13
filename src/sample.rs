@@ -63,19 +63,25 @@ index 7777777..0000000
 pub fn sample_commits() -> Vec<CommitInfo> {
     vec![
         CommitInfo {
+            hash: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2".into(),
             short_hash: "a1b2c3d".into(),
+            parents: vec!["e4f5a6b7c8d9e4f5a6b7c8d9e4f5a6b7c8d9e4f5".into()],
             author: "Farzad".into(),
             date: "2026-12-12".into(),
             subject: "Add Markdown preview and viewed-eye toggles".into(),
         },
         CommitInfo {
-            short_hash: "e4f5g6h".into(),
+            hash: "e4f5a6b7c8d9e4f5a6b7c8d9e4f5a6b7c8d9e4f5".into(),
+            short_hash: "e4f5a6b".into(),
+            parents: vec!["17a8b9c0d1e217a8b9c0d1e217a8b9c0d1e217a8".into()],
             author: "Farzad".into(),
             date: "2026-12-11".into(),
             subject: "Refresh logo colours".into(),
         },
         CommitInfo {
-            short_hash: "i7j8k9l".into(),
+            hash: "17a8b9c0d1e217a8b9c0d1e217a8b9c0d1e217a8".into(),
+            short_hash: "17a8b9c".into(),
+            parents: Vec::new(),
             author: "Farzad".into(),
             date: "2026-12-10".into(),
             subject: "Greet by name and drop the old helper".into(),
@@ -117,4 +123,15 @@ pub fn sample_logo_pixels() -> (u32, u32, Vec<u8>, Vec<u8>) {
         }
     }
     (w, h, before, after)
+}
+
+/// Files each sample commit touches, so clicking a sample commit loads
+/// a plausible subset of the sample diff instead of a dead click.
+/// Index matches `sample_commits()` order (newest first).
+pub fn sample_commit_files(index: usize) -> &'static [&'static str] {
+    match index {
+        0 => &["README.md"],
+        1 => &["assets/logo.png"],
+        _ => &["src/main.rs", "src/old_helper.rs"],
+    }
 }

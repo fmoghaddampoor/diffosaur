@@ -140,7 +140,11 @@ impl ParsedDiff {
 /// One commit between base and head (like Azure DevOps' commits tab).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitInfo {
+    /// Full commit hash/id (used to load the single-commit diff).
+    pub hash: String,
     pub short_hash: String,
+    /// Parent commit hashes, first parent first (empty = root commit).
+    pub parents: Vec<String>,
     pub author: String,
     /// ISO-ish date string (`YYYY-MM-DD` locally, full timestamp from GitHub).
     pub date: String,
