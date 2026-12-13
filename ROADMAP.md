@@ -7,11 +7,11 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Rust + egui + wgpu, rendering solo GPU (feature `glow`/OpenGL non abilitata)
 - [x] Stesso codice per desktop nativo e browser (WebAssembly + trunk)
 - [x] Vista unificata e side-by-side, toggle ben visibile
-- [x] Tema stile GitHub Primer (light/dark/system), toolbar organizzata a gruppi, barra riepilogo "N changed files +X -Y", dialogo Settings modale (Appearance/Diff/Shortcuts) da ingranaggio in alto a destra o Ctrl+,, Jump to file, header file con chevron e menu "..."
+- [x] Tema stile GitHub Primer (light/dark/system), toolbar organizzata a gruppi, barra riepilogo "N changed files +X -Y", dialogo Settings modale (ricerca settings in alto, categorie Appearance/Diff/Shortcuts in elenco a sinistra, pannello settings a destra; ricerca salta/evidenzia il setting in qualsiasi categoria) da ingranaggio in alto a destra o Ctrl+,, Jump to file, header file con chevron e menu "..."
 - [x] Tooltip su ogni pulsante/controllo (con scorciatoie; disabilitati spiegati)
 - [x] Provider (Local/GitHub/GitLab/Azure DevOps) in un unico dropdown con icona in alto a destra; nessuna riga di pulsanti provider separata
 - [x] Pannelli side-by-side ridimensionabili trascinando il divisore (20%-80%, Swap centrato con margine ai lati; nomi branch dentro l'intestazione di ciascun pannello, non sopra); sidebar file ridimensionabile e collassabile/espandibile; layout persistente
-- [x] Tema chiaro/scuro/system (colori stile GitHub) in Settings → Appearance, scorciatoia `t`, preferenze persistenti con il layout (mai token)
+- [x] Tema chiaro/scuro/system (colori stile GitHub) in Settings → Appearance, scorciatoia `T`, preferenze persistenti con il layout (mai token)
 - [x] Swap base/head con un click (icona ⇄ tra i campi, attiva solo con entrambi i branch; in side-by-side centrata tra i due pannelli; ri-esegue il confronto)
 - [x] Lista file con statistiche +/-, click per singolo file (solo le sue modifiche); checkbox con icona "All files" accanto alla barra di ricerca per tutte le modifiche insieme (ricerca attiva in entrambe le modalità: su tutti i file o sul file mostrato), nessun duplicato nella sidebar
 - [x] Filtro testuale per percorso file
@@ -21,7 +21,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Ultimi input ricordati: provider/repo/base/head e campi specifici di ogni provider ripristinati all'avvio, persistiti con layout/preferenze (scrittura con debounce + a chiusura); token mai persistiti
 - [x] Autocomplete branch Local: suggerimenti `git branch -a` in dropdown icona+tooltip su base/head, filtro mentre scrivi, Su/Giù+Invio+Esc, cache con refresh a focus/apertura/Refresh/dopo fetch (mai per frame/tasto)
 - [x] Compare primario (accento), disabilitato con tooltip che elenca gli input mancanti; Invio nei campi e Ctrl+Invio eseguono Compare
-- [x] Audit UI completo: ingranaggio diretto a Settings, chip Sample/Patch, errori con icona+chiusura, stati vuoti con azioni, ricerca/filtro con cancellazione e Prev/Next match disabilitati senza match, header file a riga singola con percorso troncato+tooltip (niente overflow sull'altezza fissa virtualizzata), Settings responsive con colonna etichette allineata, anelli di focus tastiera, scorciatoie a lettera attive con pulsante a fuoco, contrasto palette (ambra, primario, gutter/hunk), Prev/Next icona sola su finestre strette
+- [x] Audit UI completo: ingranaggio diretto a Settings, chip Sample/Patch, errori con icona+chiusura, stati vuoti con azioni, ricerca/filtro con cancellazione e Prev/Next match disabilitati senza match, header file a riga singola con percorso troncato+tooltip (niente overflow sull'altezza fissa virtualizzata), Settings responsive (elenco categorie a sinistra + pannello a destra, ricerca settings con salto/evidenziazione, colonna etichette allineata), anelli di focus tastiera, scorciatoie a lettera attive con pulsante a fuoco, contrasto palette (ambra, primario, gutter/hunk), Prev/Next icona sola su finestre strette
 - [x] Diff di esempio incorporato all'avvio
 
 ## Fase 2 — Provider
@@ -49,7 +49,7 @@ I parziali sono spiegati nel README (sezione "Limiti noti della v1").
 - [x] Diff enormi fluidi: righe virtualizzate (`show_viewport`, offset cache, ricerca binaria), lista file virtualizzata (`show_rows`, 10.000 file), statistiche/ricerca/filtro in cache, coppie e controparti pre-risolte; test di stress 2×50.000 righe e 10.000 file. Viste speciali solo per pochi file (whole-file virtualizzato con `show_rows`)
 - [x] Icona su ogni pulsante/dropdown/menu + tooltip; niente testi di aiuto nell'UI; niente etichette Repo/Base/Head sui campi (icona+placeholder+tooltip); nomi branch dentro ciascun pannello side-by-side, mai ripetuti sopra i pannelli o in toolbar
 - [~] Apri in VS Code: `code -g path:line` in locale desktop; link github.dev per GitHub; Web IDE GitLab per GitLab (nessuna route vscode.dev; vista file in vista commit); link vscode.dev (forma prefisso Azure Repos) per Azure; etichetta/tooltip nominano la destinazione, URL coperti da test unitari, apertura live non verificata headless
-- [x] Scorciatoie tastiera: Ctrl+, Settings, j/k/frecce hunk/file, u/s vista, t tema, Ctrl+F ricerca, Invio match successivo, Ctrl/Cmd+C copia selezione, Esc la cancella/chiude Settings; elenco in Settings → Shortcuts
+- [x] Scorciatoie tastiera: Ctrl+, Settings, j/k/frecce hunk/file, U/S vista, T tema, Ctrl+F ricerca, Invio match successivo, Ctrl/Cmd+C copia selezione, Esc la cancella/chiude Settings; elenco in Settings → Shortcuts (es. `T — Toggles dark/light`, `Ctrl+, — Open Settings`, ricercabile)
 - [x] Stato "viewed" persistente (file locale desktop / localStorage web; mai token)
 
 ## Fase 5 — Integrazione AI tool

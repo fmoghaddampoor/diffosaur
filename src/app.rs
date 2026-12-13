@@ -237,7 +237,8 @@ enum SidebarRow {
     },
 }
 
-/// Tabs of the Settings dialog (gear menu / Ctrl+,).
+/// Categories of the Settings dialog (gear / Ctrl+,), listed
+/// in its left sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettingsTab {
     Appearance,
@@ -245,13 +246,16 @@ enum SettingsTab {
     Shortcuts,
 }
 
-/// Every keyboard shortcut, shown in Settings > Shortcuts. Keep in
+/// Every keyboard shortcut, shown in Settings > Shortcuts as
+/// "keys \u{2014} action" (e.g. "T \u{2014} Toggles dark/light",
+/// "Ctrl+, \u{2014} Open Settings") and searchable from the
+/// Settings search box. Keep in
 /// sync with the key handling in `eframe::App::ui` and the search box.
 const SHORTCUTS: &[(&str, &str, Icon)] = &[
     ("Ctrl+,", "Open Settings", Icon::Gear),
-    ("t", "Toggle light / dark theme", Icon::Sun),
-    ("u", "Unified diff view", Icon::Unified),
-    ("s", "Side-by-side diff view", Icon::Split),
+    ("T", "Toggles dark/light", Icon::Sun),
+    ("U", "Unified diff view", Icon::Unified),
+    ("S", "Side-by-side diff view", Icon::Split),
     ("j / Down", "Next diff (hunk), then next file", Icon::Next),
     (
         "k / Up",
@@ -281,6 +285,133 @@ const SHORTCUTS: &[(&str, &str, Icon)] = &[
         Icon::Close,
     ),
 ];
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 3] = [
+        SettingsTab::Appearance,
+        SettingsTab::Diff,
+        SettingsTab::Shortcuts,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => "Appearance",
+            SettingsTab::Diff => "Diff",
+            SettingsTab::Shortcuts => "Shortcuts",
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            SettingsTab::Appearance => Icon::Sun,
+            SettingsTab::Diff => Icon::Diff,
+            SettingsTab::Shortcuts => Icon::Keyboard,
+        }
+    }
+
+    fn tooltip(self) -> &'static str {
+        match self {
+            SettingsTab::Appearance => "Appearance: theme light, dark or system",
+            SettingsTab::Diff => "Diff: view mode, context lines, hide whitespace, hide viewed",
+            SettingsTab::Shortcuts => "Shortcuts: all keyboard shortcuts",
+        }
+    }
+}
+
+/// One editable/listed row of the Settings dialog; the search box
+/// jumps to (and highlights) a row across categories.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsRowId {
+    Theme,
+    ViewMode,
+    ContextLines,
+    HideWhitespace,
+    HideViewed,
+    Shortcut(usize),
+}
+
+struct SettingsSearchEntry {
+    id: SettingsRowId,
+    tab: SettingsTab,
+    icon: Icon,
+    /// Shown in the search results, e.g. "T \u{2014} Toggles dark/light".
+    label: String,
+    keywords: &'static str,
+}
+
+/// Every searchable setting, in dialog order: the editable rows of
+/// Appearance/Diff, then every shortcut (so "dark", "whitespace" or
+/// "Ctrl+," all find their row).
+fn settings_search_entries() -> Vec<SettingsSearchEntry> {
+    let mut entries = vec![
+        SettingsSearchEntry {
+            id: SettingsRowId::Theme,
+            tab: SettingsTab::Appearance,
+            icon: Icon::Preview,
+            label: "Theme".to_owned(),
+            keywords: "appearance light dark system mode color colour t toggle",
+        },
+        SettingsSearchEntry {
+            id: SettingsRowId::ViewMode,
+            tab: SettingsTab::Diff,
+            icon: Icon::Diff,
+            label: "View mode".to_owned(),
+            keywords: "unified side-by-side split columns u s",
+        },
+        SettingsSearchEntry {
+            id: SettingsRowId::ContextLines,
+            tab: SettingsTab::Diff,
+            icon: Icon::Page,
+            label: "Context lines".to_owned(),
+            keywords: "context lines unchanged around change 3 10 25",
+        },
+        SettingsSearchEntry {
+            id: SettingsRowId::HideWhitespace,
+            tab: SettingsTab::Diff,
+            icon: Icon::EyeOff,
+            label: "Hide whitespace".to_owned(),
+            keywords: "whitespace ignore spaces tabs git -w",
+        },
+        SettingsSearchEntry {
+            id: SettingsRowId::HideViewed,
+            tab: SettingsTab::Diff,
+            icon: Icon::EyeOff,
+            label: "Hide viewed files".to_owned(),
+            keywords: "viewed eye seen files hide",
+        },
+    ];
+    for (i, (keys, action, icon)) in SHORTCUTS.iter().enumerate() {
+        entries.push(SettingsSearchEntry {
+            id: SettingsRowId::Shortcut(i),
+            tab: SettingsTab::Shortcuts,
+            icon: *icon,
+            label: format!("{keys} \u{2014} {action}"),
+            keywords: "shortcut keyboard key",
+        });
+    }
+    entries
+}
+
+/// Case-insensitive settings search: every whitespace-separated term
+/// must appear in the label, the keywords or the category name.
+fn settings_search_matches(query: &str) -> Vec<SettingsSearchEntry> {
+    let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
+    if terms.is_empty() {
+        return Vec::new();
+    }
+    settings_search_entries()
+        .into_iter()
+        .filter(|entry| {
+            let haystack = format!(
+                "{} {} {}",
+                entry.label.to_lowercase(),
+                entry.keywords,
+                entry.tab.label().to_lowercase()
+            );
+            terms.iter().all(|term| haystack.contains(term.as_str()))
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MainTab {
@@ -692,6 +823,11 @@ pub struct DiffViewerApp {
     dark: bool,
     settings_open: bool,
     settings_tab: SettingsTab,
+    /// Settings search box text (session-only, never persisted).
+    settings_search: String,
+    /// Row the settings search last jumped to; highlighted in the
+    /// right pane until the dialog closes or a category is clicked.
+    settings_highlight: Option<SettingsRowId>,
     mode: SourceMode,
     view_mode: ViewMode,
     tab: MainTab,
@@ -839,6 +975,8 @@ impl Default for DiffViewerApp {
             dark: true,
             settings_open: false,
             settings_tab: SettingsTab::Appearance,
+            settings_search: String::new(),
+            settings_highlight: None,
             mode: SourceMode::Local,
             view_mode: ViewMode::Unified,
             tab: MainTab::Diff,
@@ -4241,13 +4379,18 @@ impl DiffViewerApp {
         }
     }
 
-    /// Settings dialog (modal, GitHub style): Appearance / Diff /
-    /// Shortcuts tabs. Every control has an icon, a label and a
-    /// tooltip; no hint text. Rows share an aligned label column,
-    /// options are icon buttons (one click/focus target each), and
-    /// the dialog width follows the window so narrow windows never
-    /// overflow. Changes apply immediately and persist with the
-    /// layout state (never tokens).
+    /// Settings dialog (modal, GitHub style): a search box on top,
+    /// the categories (Appearance / Diff / Shortcuts) as a list in
+    /// the LEFT sidebar (icon + label, selected highlighted,
+    /// tooltip each), and the editable settings of the selected
+    /// category in the RIGHT pane. Typing in the search box jumps
+    /// to the first matching setting across categories and
+    /// highlights every match; the result rows jump to their
+    /// setting too. Every control has an icon, a label and a
+    /// tooltip; no hint text. The dialog width follows the window
+    /// (narrow windows get a narrower sidebar and wrapped rows, so
+    /// nothing overflows). Changes apply immediately and persist
+    /// with the layout state (never tokens, never the search text).
     fn settings_dialog_ui(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             return;
@@ -4256,7 +4399,13 @@ impl DiffViewerApp {
         let mut close = false;
         let mut prefs_changed = false;
         let mut diff_settings_changed = false;
-        let dialog_width = (ctx.content_rect().width() - 48.0).clamp(300.0, 560.0);
+        let dialog_width = (ctx.content_rect().width() - 48.0).clamp(320.0, 720.0);
+        let narrow = dialog_width < 540.0;
+        let nav_width = if narrow { 124.0 } else { 172.0 };
+        let label_width = if narrow { 104.0 } else { 132.0 };
+        let pane_height = (ctx.content_rect().height() - 260.0).clamp(240.0, 460.0);
+        let matches = settings_search_matches(&self.settings_search);
+        let matched_ids: Vec<SettingsRowId> = matches.iter().map(|m| m.id).collect();
         let modal = egui::Modal::new(egui::Id::unique("settings_dialog"))
             .frame(
                 egui::Frame::new()
@@ -4280,179 +4429,330 @@ impl DiffViewerApp {
                     });
                 });
                 ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    for (tab, icon, label, tooltip) in [
-                        (
-                            SettingsTab::Appearance,
-                            Icon::Sun,
-                            "Appearance",
-                            "Theme: light, dark or system",
-                        ),
-                        (
-                            SettingsTab::Diff,
-                            Icon::Diff,
-                            "Diff",
-                            "View mode, context lines, hide whitespace, hide viewed",
-                        ),
-                        (
-                            SettingsTab::Shortcuts,
-                            Icon::Keyboard,
-                            "Shortcuts",
-                            "All keyboard shortcuts",
-                        ),
-                    ] {
-                        if icon_button(ui, &palette, icon, label, self.settings_tab == tab)
-                            .on_hover_text(tooltip)
-                            .clicked()
-                        {
-                            self.settings_tab = tab;
+                // Search settings across all categories.
+                ui.horizontal(|ui| {
+                    icon_label(ui, &palette, Icon::Search);
+                    let search_width = (dialog_width
+                        - if self.settings_search.is_empty() {
+                            28.0
+                        } else {
+                            68.0
+                        })
+                    .max(140.0);
+                    let response = ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.settings_search)
+                                .id(egui::Id::unique("settings_search_box"))
+                                .desired_width(search_width)
+                                .hint_text("Search settings"),
+                        )
+                        .on_hover_text(
+                            "Search settings in every category; typing jumps to the \
+                             first match, Enter jumps and clears the search",
+                        );
+                    if response.changed() {
+                        // Typing jumps to the first matching setting.
+                        let first = settings_search_matches(&self.settings_search)
+                            .into_iter()
+                            .next();
+                        if let Some(first) = first {
+                            self.settings_tab = first.tab;
+                            self.settings_highlight = Some(first.id);
                         }
+                    }
+                    if enter_pressed(ui, &response) {
+                        if let Some(first) = matches.first() {
+                            self.settings_tab = first.tab;
+                            self.settings_highlight = Some(first.id);
+                        }
+                        self.settings_search.clear();
+                    }
+                    if !self.settings_search.is_empty()
+                        && icon_only_button(ui, &palette, Icon::Close, false)
+                            .on_hover_text("Clear the settings search")
+                            .clicked()
+                    {
+                        self.settings_search.clear();
+                        self.settings_highlight = None;
                     }
                 });
-                ui.separator();
-                // Aligned label column for every settings row.
-                let label_col = |ui: &mut egui::Ui, icon: Icon, label: &str| {
-                    icon_label(ui, &palette, icon);
-                    ui.add_sized(
-                        [124.0, 28.0],
-                        egui::Label::new(RichText::new(label).strong()),
-                    );
-                };
-                match self.settings_tab {
-                    SettingsTab::Appearance => {
-                        ui.horizontal_wrapped(|ui| {
-                            label_col(ui, Icon::Preview, "Theme");
-                            for (pref, icon, label, tooltip) in [
-                                (
-                                    ThemePref::Light,
-                                    Icon::Sun,
-                                    "Light",
-                                    "Light theme (t toggles light/dark)",
-                                ),
-                                (
-                                    ThemePref::Dark,
-                                    Icon::Moon,
-                                    "Dark",
-                                    "Dark theme (t toggles light/dark)",
-                                ),
-                                (
-                                    ThemePref::System,
-                                    Icon::Monitor,
-                                    "System",
-                                    "Follow the system light/dark preference",
-                                ),
-                            ] {
-                                if icon_button(ui, &palette, icon, label, self.theme == pref)
-                                    .on_hover_text(tooltip)
-                                    .clicked()
-                                    && self.theme != pref
-                                {
-                                    self.theme = pref;
-                                    prefs_changed = true;
+                if !self.settings_search.trim().is_empty() {
+                    ui.add_space(4.0);
+                    if matches.is_empty() {
+                        ui.horizontal(|ui| {
+                            icon_label(ui, &palette, Icon::Search);
+                            ui.label(RichText::new("No settings match").color(palette.muted))
+                                .on_hover_text("No setting matches this search");
+                        });
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_search_results")
+                            .max_height(150.0)
+                            .show(ui, |ui| {
+                                for entry in &matches {
+                                    ui.horizontal(|ui| {
+                                        if settings_nav_button(
+                                            ui,
+                                            &palette,
+                                            entry.icon,
+                                            &entry.label,
+                                            self.settings_highlight == Some(entry.id),
+                                            (dialog_width - 120.0).max(180.0),
+                                        )
+                                        .on_hover_text(format!(
+                                            "Go to {} in {}",
+                                            entry.label,
+                                            entry.tab.label()
+                                        ))
+                                        .clicked()
+                                        {
+                                            self.settings_tab = entry.tab;
+                                            self.settings_highlight = Some(entry.id);
+                                            self.settings_search.clear();
+                                        }
+                                        ui.label(
+                                            RichText::new(entry.tab.label()).color(palette.muted),
+                                        );
+                                    });
                                 }
-                            }
-                            kbd_chip(ui, &palette, "t")
-                                .on_hover_text("Press t to toggle light / dark theme");
-                        });
-                    }
-                    SettingsTab::Diff => {
-                        ui.horizontal_wrapped(|ui| {
-                            label_col(ui, Icon::Diff, "View mode");
-                            for (mode, icon, label, tooltip) in [
-                                (
-                                    ViewMode::Unified,
-                                    Icon::Unified,
-                                    "Unified",
-                                    "One column: removals and additions together (u)",
-                                ),
-                                (
-                                    ViewMode::Split,
-                                    Icon::Split,
-                                    "Side-by-side",
-                                    "Two panels: base left, head right; drag the \
-                                     divider to resize (s)",
-                                ),
-                            ] {
-                                if icon_button(ui, &palette, icon, label, self.view_mode == mode)
-                                    .on_hover_text(tooltip)
-                                    .clicked()
-                                    && self.view_mode != mode
-                                {
-                                    self.view_mode = mode;
-                                    prefs_changed = true;
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            label_col(ui, Icon::Page, "Context lines");
-                            for n in [3u32, 10, 25] {
-                                if icon_button(
-                                    ui,
-                                    &palette,
-                                    Icon::Page,
-                                    &n.to_string(),
-                                    self.context_lines == n,
-                                )
-                                .on_hover_text(format!(
-                                    "Show {n} unchanged context lines around each \
-                                     change, for every provider (GitHub/GitLab fetch \
-                                     file contents once and cache them; sample/patch \
-                                     diffs are limited to the context in the patch)"
-                                ))
-                                .clicked()
-                                    && self.context_lines != n
-                                {
-                                    self.context_lines = n;
-                                    diff_settings_changed = true;
-                                }
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            label_col(ui, Icon::EyeOff, "Whitespace");
-                            if ui
-                                .checkbox(&mut self.ignore_whitespace, "Hide whitespace")
-                                .on_hover_text(
-                                    "Hide whitespace-only changes for every provider, like \
-                                     git diff -w: whitespace-only files are hidden and +/- \
-                                     counts are recomputed",
-                                )
-                                .changed()
-                            {
-                                diff_settings_changed = true;
-                            }
-                        });
-                        ui.add_space(4.0);
-                        ui.horizontal_wrapped(|ui| {
-                            label_col(ui, Icon::EyeOff, "Viewed files");
-                            if ui
-                                .checkbox(&mut self.hide_viewed, "Hide viewed files")
-                                .on_hover_text(
-                                    "Hide files you marked as viewed with the eye button",
-                                )
-                                .changed()
-                            {
-                                prefs_changed = true;
-                            }
-                        });
-                    }
-                    SettingsTab::Shortcuts => {
-                        for (keys, action, icon) in SHORTCUTS {
-                            ui.horizontal_wrapped(|ui| {
-                                icon_label(ui, &palette, *icon);
-                                ui.add_sized([110.0, 28.0], |ui: &mut egui::Ui| {
-                                    kbd_chip(ui, &palette, keys)
-                                });
-                                ui.label(*action);
                             });
-                            ui.add_space(2.0);
-                        }
                     }
                 }
+                ui.separator();
+                // Left category list + right settings pane.
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(nav_width);
+                        for tab in SettingsTab::ALL {
+                            if settings_nav_button(
+                                ui,
+                                &palette,
+                                tab.icon(),
+                                tab.label(),
+                                self.settings_tab == tab,
+                                nav_width,
+                            )
+                            .on_hover_text(tab.tooltip())
+                            .clicked()
+                            {
+                                self.settings_tab = tab;
+                                self.settings_search.clear();
+                                self.settings_highlight = None;
+                            }
+                            ui.add_space(4.0);
+                        }
+                    });
+                    ui.separator();
+                    // Aligned label column for every settings row.
+                    let label_col = |ui: &mut egui::Ui, icon: Icon, label: &str| {
+                        icon_label(ui, &palette, icon);
+                        ui.add_sized(
+                            [label_width, 28.0],
+                            egui::Label::new(RichText::new(label).strong()),
+                        );
+                    };
+                    // Frame of one settings row: highlighted when the
+                    // search jumped to it or it matches the search.
+                    let row_frame = |id: SettingsRowId| {
+                        let highlighted =
+                            self.settings_highlight == Some(id) || matched_ids.contains(&id);
+                        egui::Frame::new()
+                            .fill(if highlighted {
+                                palette.selection_bg
+                            } else {
+                                palette.bg
+                            })
+                            .stroke(Stroke::new(
+                                1.0,
+                                if highlighted {
+                                    palette.accent
+                                } else {
+                                    palette.bg
+                                },
+                            ))
+                            .corner_radius(6)
+                            .inner_margin(Margin::symmetric(8, 6))
+                    };
+                    ui.vertical(|ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("settings_pane")
+                            .max_height(pane_height)
+                            .show(ui, |ui| match self.settings_tab {
+                                SettingsTab::Appearance => {
+                                    row_frame(SettingsRowId::Theme).show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            label_col(ui, Icon::Preview, "Theme");
+                                            for (pref, icon, label, tooltip) in [
+                                                (
+                                                    ThemePref::Light,
+                                                    Icon::Sun,
+                                                    "Light",
+                                                    "Light theme (T toggles dark/light)",
+                                                ),
+                                                (
+                                                    ThemePref::Dark,
+                                                    Icon::Moon,
+                                                    "Dark",
+                                                    "Dark theme (T toggles dark/light)",
+                                                ),
+                                                (
+                                                    ThemePref::System,
+                                                    Icon::Monitor,
+                                                    "System",
+                                                    "Follow the system light/dark preference",
+                                                ),
+                                            ] {
+                                                if icon_button(
+                                                    ui,
+                                                    &palette,
+                                                    icon,
+                                                    label,
+                                                    self.theme == pref,
+                                                )
+                                                .on_hover_text(tooltip)
+                                                .clicked()
+                                                    && self.theme != pref
+                                                {
+                                                    self.theme = pref;
+                                                    prefs_changed = true;
+                                                }
+                                            }
+                                            kbd_chip(ui, &palette, "T")
+                                                .on_hover_text("T \u{2014} Toggles dark/light");
+                                        });
+                                    });
+                                }
+                                SettingsTab::Diff => {
+                                    row_frame(SettingsRowId::ViewMode).show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            label_col(ui, Icon::Diff, "View mode");
+                                            for (mode, icon, label, tooltip) in [
+                                                (
+                                                    ViewMode::Unified,
+                                                    Icon::Unified,
+                                                    "Unified",
+                                                    "One column: removals and additions \
+                                                     together (U)",
+                                                ),
+                                                (
+                                                    ViewMode::Split,
+                                                    Icon::Split,
+                                                    "Side-by-side",
+                                                    "Two panels: base left, head right; \
+                                                     drag the divider to resize (S)",
+                                                ),
+                                            ] {
+                                                if icon_button(
+                                                    ui,
+                                                    &palette,
+                                                    icon,
+                                                    label,
+                                                    self.view_mode == mode,
+                                                )
+                                                .on_hover_text(tooltip)
+                                                .clicked()
+                                                    && self.view_mode != mode
+                                                {
+                                                    self.view_mode = mode;
+                                                    prefs_changed = true;
+                                                }
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    row_frame(SettingsRowId::ContextLines).show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            label_col(ui, Icon::Page, "Context lines");
+                                            for n in [3u32, 10, 25] {
+                                                if icon_button(
+                                                    ui,
+                                                    &palette,
+                                                    Icon::Page,
+                                                    &n.to_string(),
+                                                    self.context_lines == n,
+                                                )
+                                                .on_hover_text(format!(
+                                                    "Show {n} unchanged context lines around \
+                                                     each change, for every provider \
+                                                     (GitHub/GitLab fetch file contents once \
+                                                     and cache them; sample/patch diffs are \
+                                                     limited to the context in the patch)"
+                                                ))
+                                                .clicked()
+                                                    && self.context_lines != n
+                                                {
+                                                    self.context_lines = n;
+                                                    diff_settings_changed = true;
+                                                }
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    row_frame(SettingsRowId::HideWhitespace).show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            label_col(ui, Icon::EyeOff, "Whitespace");
+                                            if ui
+                                                .checkbox(
+                                                    &mut self.ignore_whitespace,
+                                                    "Hide whitespace",
+                                                )
+                                                .on_hover_text(
+                                                    "Hide whitespace-only changes for every \
+                                                     provider, like git diff -w: \
+                                                     whitespace-only files are hidden and \
+                                                     +/- counts are recomputed",
+                                                )
+                                                .changed()
+                                            {
+                                                diff_settings_changed = true;
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(4.0);
+                                    row_frame(SettingsRowId::HideViewed).show(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            label_col(ui, Icon::EyeOff, "Viewed files");
+                                            if ui
+                                                .checkbox(
+                                                    &mut self.hide_viewed,
+                                                    "Hide viewed files",
+                                                )
+                                                .on_hover_text(
+                                                    "Hide files you marked as viewed with \
+                                                     the eye button",
+                                                )
+                                                .changed()
+                                            {
+                                                prefs_changed = true;
+                                            }
+                                        });
+                                    });
+                                }
+                                SettingsTab::Shortcuts => {
+                                    for (i, (keys, action, icon)) in SHORTCUTS.iter().enumerate() {
+                                        row_frame(SettingsRowId::Shortcut(i)).show(ui, |ui| {
+                                            ui.horizontal_wrapped(|ui| {
+                                                icon_label(ui, &palette, *icon);
+                                                ui.add_sized([104.0, 28.0], |ui: &mut egui::Ui| {
+                                                    kbd_chip(ui, &palette, keys)
+                                                });
+                                                ui.label("\u{2014}");
+                                                ui.label(*action);
+                                            })
+                                            .response
+                                            .on_hover_text(format!("{keys} \u{2014} {action}"));
+                                        });
+                                        ui.add_space(2.0);
+                                    }
+                                }
+                            });
+                    });
+                });
             });
         if close || modal.should_close() {
             self.settings_open = false;
+            self.settings_search.clear();
+            self.settings_highlight = None;
         }
         if diff_settings_changed {
             self.on_diff_settings_changed(ctx);
@@ -7884,7 +8184,7 @@ fn icon_button(
     label: &str,
     selected: bool,
 ) -> egui::Response {
-    icon_button_full(ui, palette, icon, label, selected, true, false)
+    icon_button_full(ui, palette, icon, label, selected, true, false, None)
 }
 
 /// Icon + label button that can be disabled. A disabled button keeps
@@ -7898,7 +8198,7 @@ fn icon_button_enabled(
     selected: bool,
     enabled: bool,
 ) -> egui::Response {
-    icon_button_full(ui, palette, icon, label, selected, enabled, false)
+    icon_button_full(ui, palette, icon, label, selected, enabled, false, None)
 }
 
 /// The one visually primary action (Compare): accent fill, white
@@ -7911,7 +8211,20 @@ fn primary_button(
     label: &str,
     enabled: bool,
 ) -> egui::Response {
-    icon_button_full(ui, palette, icon, label, false, enabled, true)
+    icon_button_full(ui, palette, icon, label, false, enabled, true, None)
+}
+
+/// Full-width icon + label row of the Settings left sidebar list;
+/// the selected category is highlighted like a selected button.
+fn settings_nav_button(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    icon: Icon,
+    label: &str,
+    selected: bool,
+    width: f32,
+) -> egui::Response {
+    icon_button_full(ui, palette, icon, label, selected, true, false, Some(width))
 }
 
 fn icon_button_full(
@@ -7922,6 +8235,7 @@ fn icon_button_full(
     selected: bool,
     enabled: bool,
     primary: bool,
+    fixed_width: Option<f32>,
 ) -> egui::Response {
     let font = FontId::proportional(14.0);
     let text_w = ui
@@ -7929,7 +8243,7 @@ fn icon_button_full(
         .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
         .size()
         .x;
-    let width = text_w + 16.0 + 22.0;
+    let width = fixed_width.unwrap_or(text_w + 16.0 + 22.0);
     let sense = if enabled {
         Sense::click()
     } else {
@@ -11046,9 +11360,9 @@ mod tests {
         let keys: Vec<&str> = SHORTCUTS.iter().map(|(k, _, _)| *k).collect();
         for expected in [
             "Ctrl+,",
-            "t",
-            "u",
-            "s",
+            "T",
+            "U",
+            "S",
             "Ctrl+F",
             "Enter",
             "Ctrl+Enter",
@@ -11058,6 +11372,33 @@ mod tests {
             assert!(keys.contains(&expected), "{keys:?}");
         }
         assert!(SHORTCUTS.iter().all(|(_, action, _)| !action.is_empty()));
+    }
+
+    #[test]
+    fn settings_search_finds_rows_across_categories() {
+        // Shortcut rows read exactly "keys \u{2014} action".
+        let labels: Vec<String> = settings_search_entries()
+            .into_iter()
+            .map(|e| e.label)
+            .collect();
+        assert!(labels.iter().any(|l| l == "T \u{2014} Toggles dark/light"));
+        assert!(labels.iter().any(|l| l == "Ctrl+, \u{2014} Open Settings"));
+        // Typing jumps across categories: theme, diff, shortcuts.
+        let dark = settings_search_matches("dark");
+        assert_eq!(dark.first().map(|e| e.id), Some(SettingsRowId::Theme));
+        assert!(dark.iter().any(|e| e.tab == SettingsTab::Shortcuts));
+        let ws = settings_search_matches("whitespace");
+        assert_eq!(
+            ws.first().map(|e| e.id),
+            Some(SettingsRowId::HideWhitespace)
+        );
+        assert_eq!(ws.first().map(|e| e.tab), Some(SettingsTab::Diff));
+        let ctrl = settings_search_matches("ctrl+,");
+        assert!(ctrl.iter().any(|e| e.tab == SettingsTab::Shortcuts));
+        // Multi-term, case-insensitive; empty/no match find nothing.
+        assert_eq!(settings_search_matches("HIDE viewed").len(), 1);
+        assert!(settings_search_matches("").is_empty());
+        assert!(settings_search_matches("zzzz").is_empty());
     }
 
     #[test]

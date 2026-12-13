@@ -181,20 +181,28 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   whitespace, contesto, hide viewed; file locale / localStorage; mai
   token).
 - **Vista unificata / side-by-side** da Settings → Diff
-  (scorciatoie `u`/`s`); numeri di
+  (scorciatoie `U`/`S`); numeri di
   riga vecchi/nuovi, righe verdi/rosse stile GitHub. In side-by-side i
   pannelli occupano la larghezza visibile e le righe lunghe vengono
   tagliate dentro il proprio pannello.
 - **Settings** (ingranaggio in alto a destra, o Ctrl+,):
-  dialogo modale stile GitHub con tab **Appearance** (tema Light/Dark/
-  System, scorciatoia `t` accanto alla scelta), **Diff** (vista
-  Unified/Side-by-side, righe di contesto 3/10/25, hide whitespace,
-  hide viewed files) e **Shortcuts** (elenco completo). Ogni controllo
-  ha icona, etichetta e tooltip, senza testi di aiuto; righe con
-  colonna etichette allineata, opzioni come pulsanti icona+etichetta e
-  larghezza del dialogo adattata alla finestra (niente overflow su
-  finestre strette). Le preferenze sono persistenti e un avvio
-  CLI/deep link le sovrascrive solo se le specifica esplicitamente.
+  dialogo modale stile GitHub con **ricerca dei settings** in alto e
+  categorie in un **elenco a sinistra** (**Appearance**, **Diff**,
+  **Shortcuts**: icona+etichetta, categoria selezionata evidenziata,
+  tooltip); a destra il pannello con i settings modificabili della
+  categoria scelta: **Appearance** (tema Light/Dark/System, chip `T`
+  accanto alla scelta), **Diff** (vista Unified/Side-by-side, righe di
+  contesto 3/10/25, hide whitespace, hide viewed files), **Shortcuts**
+  (elenco completo, es. `T — Toggles dark/light`, `Ctrl+, — Open
+  Settings`). Scrivendo nella ricerca si salta al primo setting
+  corrispondente in qualsiasi categoria (match evidenziati; click su
+  un risultato o Invio per saltare). Ogni controllo ha icona,
+  etichetta e tooltip, senza testi di aiuto; righe con colonna
+  etichette allineata, opzioni come pulsanti icona+etichetta e
+  larghezza del dialogo adattata alla finestra (elenco più stretto e
+  righe a capo su finestre strette, niente overflow). Le preferenze
+  sono persistenti (mai il testo di ricerca) e un avvio CLI/deep link
+  le sovrascrive solo se le specifica esplicitamente.
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
   campo **Jump to file** (con pulsante di cancellazione), click per
   un singolo file o tutti. A destra nell'intestazione della sidebar,
@@ -347,7 +355,7 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   effettiva. File cancellati si aprono dal lato base.
 - **Scorciatoie**: Ctrl+, Settings, `j`/`k`/frecce diff (hunk)
   successivo/precedente poi file, `u` vista unificata, `s`
-  side-by-side, `t` tema, Ctrl+F ricerca, Invio in un campo provider
+  side-by-side, `T` tema, Ctrl+F ricerca, Invio in un campo provider
   = Compare (nei suggerimenti branch seleziona), Ctrl+Invio Compare
   da ovunque, Su/Giù nei suggerimenti branch, Invio nella ricerca =
   match successivo, Ctrl/Cmd+C copia la selezione, Esc la cancella /
