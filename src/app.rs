@@ -246,28 +246,415 @@ enum SettingsTab {
     Shortcuts,
 }
 
-/// Every keyboard shortcut, shown in Settings > Shortcuts as
-/// "keys \u{2014} action" (e.g. "T \u{2014} Toggles dark/light",
-/// "Ctrl+, \u{2014} Open Settings") and searchable from the
-/// Settings search box. Keep in
-/// sync with the key handling in `eframe::App::ui` and the search box.
-const SHORTCUTS: &[(&str, &str)] = &[
-    ("Ctrl+,", "Open Settings"),
-    ("T", "Toggles dark/light"),
-    ("U", "Unified diff view"),
-    ("S", "Side-by-side diff view"),
-    ("j / Down", "Next diff (hunk), then next file"),
-    ("k / Up", "Previous diff (hunk), then previous file"),
-    ("Ctrl+F", "Find text in the diff"),
-    ("Enter", "Compare (in a provider field) / next search match"),
-    ("Ctrl+Enter", "Compare the current provider inputs"),
-    (
-        "Down / Up",
-        "Choose a branch suggestion (local branch field)",
-    ),
-    ("Ctrl/Cmd+C", "Copy the selected text"),
-    ("Esc", "Clear the selection / close Settings or suggestions"),
+/// A rebindable keyboard shortcut: one key plus Ctrl/Cmd, Alt and
+/// Shift. `command` is egui's platform command modifier (Ctrl on
+/// Windows/Linux, Cmd on macOS), shown as "Ctrl" like the rest of
+/// the UI. Bindings match exactly: Shift+T is a different shortcut
+/// from T.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct KeyBinding {
+    key: egui::Key,
+    command: bool,
+    alt: bool,
+    shift: bool,
+}
+
+impl KeyBinding {
+    const fn new(key: egui::Key) -> Self {
+        Self {
+            key,
+            command: false,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    const fn command(key: egui::Key) -> Self {
+        Self {
+            key,
+            command: true,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    /// "Ctrl+Shift+F", "T", "Ctrl+," \u{2014} the chip / search text.
+    fn label(self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if self.command {
+            parts.push("Ctrl");
+        }
+        if self.alt {
+            parts.push("Alt");
+        }
+        if self.shift {
+            parts.push("Shift");
+        }
+        let mut label = parts.join("+");
+        if !label.is_empty() {
+            label.push('+');
+        }
+        label.push_str(key_display_name(self.key));
+        label
+    }
+
+    /// Was this exact combo pressed this frame? Ctrl and Cmd
+    /// both count as the command modifier, so a binding recorded
+    /// with either works with the other.
+    fn pressed(self, ctx: &egui::Context) -> bool {
+        ctx.input(|i| {
+            (i.modifiers.command || i.modifiers.ctrl) == self.command
+                && i.modifiers.alt == self.alt
+                && i.modifiers.shift == self.shift
+                && i.key_pressed(self.key)
+        })
+    }
+}
+
+/// Short display name for a key in a shortcut chip ("Down", ",",
+/// "Esc", "F2", "PageDown", \u{2026}).
+fn key_display_name(key: egui::Key) -> &'static str {
+    match key {
+        egui::Key::Escape => "Esc",
+        egui::Key::Comma => ",",
+        egui::Key::Period => ".",
+        egui::Key::Slash => "/",
+        egui::Key::Backslash => "\\",
+        egui::Key::Semicolon => ";",
+        egui::Key::Quote => "'",
+        egui::Key::OpenBracket => "[",
+        egui::Key::CloseBracket => "]",
+        egui::Key::Backtick => "`",
+        egui::Key::Minus => "-",
+        egui::Key::Equals => "=",
+        egui::Key::Plus => "+",
+        egui::Key::Colon => ":",
+        egui::Key::Pipe => "|",
+        egui::Key::Questionmark => "?",
+        egui::Key::Exclamationmark => "!",
+        egui::Key::OpenCurlyBracket => "{",
+        egui::Key::CloseCurlyBracket => "}",
+        _ => key.name(),
+    }
+}
+
+/// Actions whose shortcut the user can change in Settings >
+/// Shortcuts (click the chip, press a key). Next/Previous keep
+/// their arrow key as a second, fixed binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShortcutAction {
+    OpenSettings,
+    ToggleTheme,
+    Unified,
+    Split,
+    Next,
+    Prev,
+    Find,
+    Compare,
+}
+
+impl ShortcutAction {
+    const ALL: [ShortcutAction; 8] = [
+        ShortcutAction::OpenSettings,
+        ShortcutAction::ToggleTheme,
+        ShortcutAction::Unified,
+        ShortcutAction::Split,
+        ShortcutAction::Next,
+        ShortcutAction::Prev,
+        ShortcutAction::Find,
+        ShortcutAction::Compare,
+    ];
+
+    /// Stable persistence id (never shown).
+    fn id(self) -> &'static str {
+        match self {
+            ShortcutAction::OpenSettings => "open_settings",
+            ShortcutAction::ToggleTheme => "toggle_theme",
+            ShortcutAction::Unified => "unified",
+            ShortcutAction::Split => "side_by_side",
+            ShortcutAction::Next => "next",
+            ShortcutAction::Prev => "prev",
+            ShortcutAction::Find => "find",
+            ShortcutAction::Compare => "compare",
+        }
+    }
+
+    fn action_label(self) -> &'static str {
+        match self {
+            ShortcutAction::OpenSettings => "Open Settings",
+            ShortcutAction::ToggleTheme => "Toggles dark/light",
+            ShortcutAction::Unified => "Unified diff view",
+            ShortcutAction::Split => "Side-by-side diff view",
+            ShortcutAction::Next => "Next diff (hunk), then next file",
+            ShortcutAction::Prev => "Previous diff (hunk), then previous file",
+            ShortcutAction::Find => "Find text in the diff",
+            ShortcutAction::Compare => "Compare the current provider inputs",
+        }
+    }
+
+    fn default_binding(self) -> KeyBinding {
+        match self {
+            ShortcutAction::OpenSettings => KeyBinding::command(egui::Key::Comma),
+            ShortcutAction::ToggleTheme => KeyBinding::new(egui::Key::T),
+            ShortcutAction::Unified => KeyBinding::new(egui::Key::U),
+            ShortcutAction::Split => KeyBinding::new(egui::Key::S),
+            ShortcutAction::Next => KeyBinding::new(egui::Key::J),
+            ShortcutAction::Prev => KeyBinding::new(egui::Key::K),
+            ShortcutAction::Find => KeyBinding::command(egui::Key::F),
+            ShortcutAction::Compare => KeyBinding::command(egui::Key::Enter),
+        }
+    }
+
+    /// Second fixed key that always works too (the arrows for
+    /// Next/Previous); shown after the changeable binding.
+    fn fixed_extra_key(self) -> Option<egui::Key> {
+        match self {
+            ShortcutAction::Next => Some(egui::Key::ArrowDown),
+            ShortcutAction::Prev => Some(egui::Key::ArrowUp),
+            _ => None,
+        }
+    }
+}
+
+/// The user's shortcut bindings (defaults unless changed in
+/// Settings > Shortcuts). Persisted with the layout state; there
+/// are no token fields anywhere near this, so nothing secret can
+/// be written with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ShortcutBindings {
+    open_settings: KeyBinding,
+    toggle_theme: KeyBinding,
+    unified: KeyBinding,
+    split: KeyBinding,
+    next: KeyBinding,
+    prev: KeyBinding,
+    find: KeyBinding,
+    compare: KeyBinding,
+}
+
+impl Default for ShortcutBindings {
+    fn default() -> Self {
+        Self {
+            open_settings: ShortcutAction::OpenSettings.default_binding(),
+            toggle_theme: ShortcutAction::ToggleTheme.default_binding(),
+            unified: ShortcutAction::Unified.default_binding(),
+            split: ShortcutAction::Split.default_binding(),
+            next: ShortcutAction::Next.default_binding(),
+            prev: ShortcutAction::Prev.default_binding(),
+            find: ShortcutAction::Find.default_binding(),
+            compare: ShortcutAction::Compare.default_binding(),
+        }
+    }
+}
+
+impl ShortcutBindings {
+    fn get(&self, action: ShortcutAction) -> KeyBinding {
+        match action {
+            ShortcutAction::OpenSettings => self.open_settings,
+            ShortcutAction::ToggleTheme => self.toggle_theme,
+            ShortcutAction::Unified => self.unified,
+            ShortcutAction::Split => self.split,
+            ShortcutAction::Next => self.next,
+            ShortcutAction::Prev => self.prev,
+            ShortcutAction::Find => self.find,
+            ShortcutAction::Compare => self.compare,
+        }
+    }
+
+    fn set(&mut self, action: ShortcutAction, binding: KeyBinding) {
+        match action {
+            ShortcutAction::OpenSettings => self.open_settings = binding,
+            ShortcutAction::ToggleTheme => self.toggle_theme = binding,
+            ShortcutAction::Unified => self.unified = binding,
+            ShortcutAction::Split => self.split = binding,
+            ShortcutAction::Next => self.next = binding,
+            ShortcutAction::Prev => self.prev = binding,
+            ShortcutAction::Find => self.find = binding,
+            ShortcutAction::Compare => self.compare = binding,
+        }
+    }
+
+    fn reset(&mut self, action: ShortcutAction) {
+        self.set(action, action.default_binding());
+    }
+
+    fn is_default(&self, action: ShortcutAction) -> bool {
+        self.get(action) == action.default_binding()
+    }
+
+    fn any_custom(&self) -> bool {
+        ShortcutAction::ALL.iter().any(|a| !self.is_default(*a))
+    }
+
+    /// Chip text for an action, e.g. "Ctrl+," or "j / Down" (the
+    /// changeable binding, then the fixed arrow for Next/Prev).
+    fn chip_label(&self, action: ShortcutAction) -> String {
+        let binding = self.get(action);
+        // j/k read lowercase, like the original list (T/U/S stay
+        // capitals, and with modifiers letters are capitals:
+        // Ctrl+F).
+        let mut label = binding.label();
+        if !binding.command
+            && !binding.alt
+            && !binding.shift
+            && matches!(binding.key, egui::Key::J | egui::Key::K)
+        {
+            label = label.to_lowercase();
+        }
+        match action.fixed_extra_key() {
+            Some(extra) if binding != KeyBinding::new(extra) => {
+                format!("{label} / {}", key_display_name(extra))
+            }
+            _ => label,
+        }
+    }
+
+    /// Why `binding` cannot be assigned to `action`, if it clashes
+    /// with another shortcut (changeable or fixed). `None` = free.
+    fn conflict(&self, action: ShortcutAction, binding: KeyBinding) -> Option<String> {
+        // Fixed keys first: Esc closes/cancels, Tab moves focus,
+        // the clipboard keys belong to the platform.
+        match binding.key {
+            egui::Key::Escape => {
+                return Some("Esc is fixed: it cancels and closes dialogs".to_owned())
+            }
+            egui::Key::Tab => return Some("Tab is fixed: it moves keyboard focus".to_owned()),
+            egui::Key::Space if !binding.command && !binding.alt => {
+                return Some("Space is fixed: it activates the focused button".to_owned())
+            }
+            egui::Key::Copy | egui::Key::Cut | egui::Key::Paste => {
+                return Some(format!(
+                    "{} is fixed by the platform clipboard",
+                    key_display_name(binding.key)
+                ))
+            }
+            _ => {}
+        }
+        if binding == KeyBinding::command(egui::Key::C) {
+            return Some(format!(
+                "{} is already used by Copy the selected text",
+                binding.label()
+            ));
+        }
+        // Plain Enter compares in a field / jumps to the next
+        // search match; Shift+Enter does the same there.
+        if binding.key == egui::Key::Enter && !binding.command && !binding.alt {
+            return Some(format!(
+                "{} is already used by Compare (in a provider field) / next search match",
+                binding.label()
+            ));
+        }
+        // Plain Down/Up choose branch suggestions (and step the
+        // diff); Shift+Down/Up does the same in the popup.
+        if matches!(binding.key, egui::Key::ArrowDown | egui::Key::ArrowUp)
+            && !binding.command
+            && !binding.alt
+        {
+            let owner = if binding.key == egui::Key::ArrowDown {
+                ShortcutAction::Next
+            } else {
+                ShortcutAction::Prev
+            };
+            if owner != action {
+                return Some(format!(
+                    "{} is already used by {}",
+                    binding.label(),
+                    owner.action_label()
+                ));
+            }
+            // The action's own fixed arrow: assigning it as the
+            // main binding too is harmless (chip shows it once).
+            if binding.shift {
+                return Some(format!(
+                    "{} is already used by Choose a branch suggestion (local branch field)",
+                    binding.label()
+                ));
+            }
+            return None;
+        }
+        for other in ShortcutAction::ALL {
+            if other != action && self.get(other) == binding {
+                return Some(format!(
+                    "{} is already used by {}",
+                    binding.label(),
+                    other.action_label()
+                ));
+            }
+        }
+        None
+    }
+}
+
+/// One row of Settings > Shortcuts: a changeable shortcut, or a
+/// fixed one (Enter in fields, branch-suggestion arrows, copy,
+/// Esc) whose chip explains in its tooltip why it cannot change.
+enum ShortcutRow {
+    Changeable(ShortcutAction),
+    Fixed {
+        keys: &'static str,
+        action: &'static str,
+        why_fixed: &'static str,
+    },
+}
+
+impl ShortcutRow {
+    fn action_label(&self) -> &'static str {
+        match self {
+            ShortcutRow::Changeable(action) => action.action_label(),
+            ShortcutRow::Fixed { action, .. } => action,
+        }
+    }
+
+    fn keys_label(&self, bindings: &ShortcutBindings) -> String {
+        match self {
+            ShortcutRow::Changeable(action) => bindings.chip_label(*action),
+            ShortcutRow::Fixed { keys, .. } => (*keys).to_owned(),
+        }
+    }
+}
+
+/// Every shortcut row, in display order: "keys \u{2014} action"
+/// (e.g. "T \u{2014} Toggles dark/light"), searchable from the
+/// Settings search box by the CURRENT binding text. Keep in sync
+/// with the key handling in `eframe::App::ui`.
+const SHORTCUT_ROWS: &[ShortcutRow] = &[
+    ShortcutRow::Changeable(ShortcutAction::OpenSettings),
+    ShortcutRow::Changeable(ShortcutAction::ToggleTheme),
+    ShortcutRow::Changeable(ShortcutAction::Unified),
+    ShortcutRow::Changeable(ShortcutAction::Split),
+    ShortcutRow::Changeable(ShortcutAction::Next),
+    ShortcutRow::Changeable(ShortcutAction::Prev),
+    ShortcutRow::Changeable(ShortcutAction::Find),
+    ShortcutRow::Fixed {
+        keys: "Enter",
+        action: "Compare (in a provider field) / next search match",
+        why_fixed: "Enter is fixed: text fields and the search box use it to confirm",
+    },
+    ShortcutRow::Changeable(ShortcutAction::Compare),
+    ShortcutRow::Fixed {
+        keys: "Down / Up",
+        action: "Choose a branch suggestion (local branch field)",
+        why_fixed: "Down / Up are fixed in the branch field: they choose a suggestion",
+    },
+    ShortcutRow::Fixed {
+        keys: "Ctrl/Cmd+C",
+        action: "Copy the selected text",
+        why_fixed: "Ctrl/Cmd+C is fixed: it is the platform copy shortcut",
+    },
+    ShortcutRow::Fixed {
+        keys: "Esc",
+        action: "Clear the selection / close Settings or suggestions",
+        why_fixed: "Esc is fixed: it cancels and closes dialogs",
+    },
 ];
+
+/// A click in Settings > Shortcuts, applied after the modal
+/// draws (rows borrow the bindings while drawing).
+enum ShortcutUiAction {
+    ToggleRecording(ShortcutAction),
+    Reset(ShortcutAction),
+    ResetAll,
+}
 
 impl SettingsTab {
     const ALL: [SettingsTab; 3] = [
@@ -316,7 +703,7 @@ struct SettingsSearchEntry {
 /// Every searchable setting, in dialog order: the editable rows of
 /// Appearance/Diff, then every shortcut (so "dark", "whitespace" or
 /// "Ctrl+," all find their row).
-fn settings_search_entries() -> Vec<SettingsSearchEntry> {
+fn settings_search_entries(bindings: &ShortcutBindings) -> Vec<SettingsSearchEntry> {
     let mut entries = vec![
         SettingsSearchEntry {
             id: SettingsRowId::Theme,
@@ -349,12 +736,21 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
             keywords: "viewed eye seen files hide show",
         },
     ];
-    for (i, (keys, action)) in SHORTCUTS.iter().enumerate() {
+    for (i, row) in SHORTCUT_ROWS.iter().enumerate() {
         entries.push(SettingsSearchEntry {
             id: SettingsRowId::Shortcut(i),
             tab: SettingsTab::Shortcuts,
-            label: format!("{keys} \u{2014} {action}"),
-            keywords: "shortcut keyboard key",
+            // The label carries the CURRENT binding, so searching
+            // the keys the user actually presses finds the row.
+            label: format!(
+                "{} \u{2014} {}",
+                row.keys_label(bindings),
+                row.action_label()
+            ),
+            keywords: match row {
+                ShortcutRow::Changeable(_) => "shortcut keyboard key change rebind reset",
+                ShortcutRow::Fixed { .. } => "shortcut keyboard key fixed",
+            },
         });
     }
     entries
@@ -362,12 +758,12 @@ fn settings_search_entries() -> Vec<SettingsSearchEntry> {
 
 /// Case-insensitive settings search: every whitespace-separated term
 /// must appear in the label, the keywords or the category name.
-fn settings_search_matches(query: &str) -> Vec<SettingsSearchEntry> {
+fn settings_search_matches(query: &str, bindings: &ShortcutBindings) -> Vec<SettingsSearchEntry> {
     let terms: Vec<String> = query.split_whitespace().map(|t| t.to_lowercase()).collect();
     if terms.is_empty() {
         return Vec::new();
     }
-    settings_search_entries()
+    settings_search_entries(bindings)
         .into_iter()
         .filter(|entry| {
             let haystack = format!(
@@ -796,6 +1192,14 @@ pub struct DiffViewerApp {
     /// Row the settings search last jumped to; highlighted in the
     /// right pane until the dialog closes or a category is clicked.
     settings_highlight: Option<SettingsRowId>,
+    /// User shortcut bindings (Settings > Shortcuts, persisted).
+    shortcuts: ShortcutBindings,
+    /// Shortcut currently recording a new key ("Press a key\u{2026}"
+    /// chip), if any. Session-only.
+    shortcut_recording: Option<ShortcutAction>,
+    /// Why the last recorded key was rejected (conflict/reserved),
+    /// shown under that shortcut's row. Session-only.
+    shortcut_error: Option<(ShortcutAction, String)>,
     mode: SourceMode,
     view_mode: ViewMode,
     tab: MainTab,
@@ -945,6 +1349,9 @@ impl Default for DiffViewerApp {
             settings_tab: SettingsTab::Appearance,
             settings_search: String::new(),
             settings_highlight: None,
+            shortcuts: ShortcutBindings::default(),
+            shortcut_recording: None,
+            shortcut_error: None,
             mode: SourceMode::Local,
             view_mode: ViewMode::Unified,
             tab: MainTab::Diff,
@@ -1051,6 +1458,7 @@ impl Default for DiffViewerApp {
         app.context_lines = layout.context_lines;
         app.hide_viewed = layout.hide_viewed;
         app.sidebar_grouping = layout.sidebar_grouping;
+        app.shortcuts = layout.shortcuts;
         // Restore the last provider/repo/base/head (and every
         // provider's fields). Tokens are never persisted, so the
         // token fields always start empty. The sample diff is still
@@ -3595,12 +4003,18 @@ impl DiffViewerApp {
         let mut enter_compare = false;
         let mut keyboard_moved = false;
         if self.branch_popup == Some(field) {
-            if ui.input(|i| i.key_pressed(egui::Key::ArrowDown)) {
+            // Plain (or Shift+) arrows choose a suggestion; a
+            // Ctrl/Alt+arrow can be a custom shortcut instead.
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowDown) && !i.modifiers.command && !i.modifiers.alt
+            }) {
                 self.branch_highlight =
                     branch_highlight_move(self.branch_highlight, suggestions.len(), 1);
                 keyboard_moved = true;
             }
-            if ui.input(|i| i.key_pressed(egui::Key::ArrowUp)) {
+            if ui.input(|i| {
+                i.key_pressed(egui::Key::ArrowUp) && !i.modifiers.command && !i.modifiers.alt
+            }) {
                 self.branch_highlight =
                     branch_highlight_move(self.branch_highlight, suggestions.len(), -1);
                 keyboard_moved = true;
@@ -3775,7 +4189,10 @@ impl DiffViewerApp {
             // click for the same action).
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icon_only_button(ui, &palette, Icon::Gear, self.settings_open)
-                    .on_hover_text("Settings: appearance, diff, shortcuts (Ctrl+,)")
+                    .on_hover_text(format!(
+                        "Settings: appearance, diff, shortcuts ({})",
+                        self.shortcuts.chip_label(ShortcutAction::OpenSettings)
+                    ))
                     .clicked()
                 {
                     self.settings_open = true;
@@ -3812,8 +4229,9 @@ impl DiffViewerApp {
         let compare_tooltip = match &compare_missing {
             Some(reason) => format!("Compare is unavailable \u{2014} {reason}"),
             None => format!(
-                "Compare the {} base and head branches (Enter in a field, or Ctrl+Enter)",
-                self.mode.label()
+                "Compare the {} base and head branches (Enter in a field, or {})",
+                self.mode.label(),
+                self.shortcuts.chip_label(ShortcutAction::Compare)
             ),
         };
         let mut enter_compare = false;
@@ -4232,12 +4650,16 @@ impl DiffViewerApp {
                     egui::TextEdit::singleline(&mut self.search_query)
                         .id(search_id)
                         .desired_width(200.0)
-                        .hint_text("text to find (Ctrl+F)"),
+                        .hint_text(format!(
+                            "text to find ({})",
+                            self.shortcuts.chip_label(ShortcutAction::Find)
+                        )),
                 )
-                .on_hover_text(
-                    "Find text in the diff (Ctrl+F); Enter jumps to the next match. With \
+                .on_hover_text(format!(
+                    "Find text in the diff ({}); Enter jumps to the next match. With \
                      All files checked it searches every file, otherwise the shown file",
-                );
+                    self.shortcuts.chip_label(ShortcutAction::Find)
+                ));
             if response.changed() {
                 self.search_current = None;
             }
@@ -4347,6 +4769,106 @@ impl DiffViewerApp {
         }
     }
 
+    /// Close Settings and reset its session-only state (search
+    /// text, highlight, shortcut recording).
+    fn close_settings(&mut self) {
+        self.settings_open = false;
+        self.settings_search.clear();
+        self.settings_highlight = None;
+        self.shortcut_recording = None;
+        self.shortcut_error = None;
+    }
+
+    /// While a shortcut chip is recording ("Press a key\u{2026}"),
+    /// the next non-modifier key press becomes its new binding:
+    /// Esc cancels, a clash with another (or a fixed) shortcut
+    /// keeps recording and shows why under the row, anything else
+    /// is saved and persisted immediately. The key (and any text /
+    /// clipboard event it produced) is consumed, so it cannot also
+    /// type into the search box, close the modal, or activate the
+    /// focused chip. Runs before all other shortcut handling.
+    fn handle_shortcut_recording(&mut self, ctx: &egui::Context) {
+        let Some(action) = self.shortcut_recording else {
+            return;
+        };
+        if !self.settings_open {
+            self.shortcut_recording = None;
+            self.shortcut_error = None;
+            return;
+        }
+        let pressed = ctx.input(|i| {
+            i.events.iter().find_map(|event| match event {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } if !matches!(
+                    key,
+                    egui::Key::ShiftLeft
+                        | egui::Key::ShiftRight
+                        | egui::Key::ControlLeft
+                        | egui::Key::ControlRight
+                        | egui::Key::AltLeft
+                        | egui::Key::AltRight
+                        | egui::Key::SuperLeft
+                        | egui::Key::SuperRight
+                ) =>
+                {
+                    Some((*key, *modifiers))
+                }
+                _ => None,
+            })
+        });
+        let Some((key, modifiers)) = pressed else {
+            return;
+        };
+        ctx.input_mut(|i| {
+            i.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: pressed_key,
+                        pressed: true,
+                        ..
+                    } if *pressed_key == key
+                ) && !matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_)
+                )
+            });
+        });
+        if key == egui::Key::Escape {
+            self.shortcut_recording = None;
+            self.shortcut_error = None;
+            return;
+        }
+        let binding = KeyBinding {
+            key,
+            command: modifiers.command || modifiers.ctrl,
+            alt: modifiers.alt,
+            shift: modifiers.shift,
+        };
+        if binding == self.shortcuts.get(action) {
+            self.shortcut_recording = None;
+            self.shortcut_error = None;
+            return;
+        }
+        if let Some(conflict) = self.shortcuts.conflict(action, binding) {
+            // Stay recording: press another key, or Esc to cancel.
+            self.shortcut_error = Some((action, conflict));
+            return;
+        }
+        self.shortcuts.set(action, binding);
+        self.shortcut_recording = None;
+        self.shortcut_error = None;
+        self.persist_layout();
+    }
+
     /// Settings dialog (modal, GitHub style): a search box on top,
     /// the categories (Appearance / Diff / Shortcuts) as a list in
     /// the LEFT sidebar (icon + label, selected highlighted,
@@ -4366,13 +4888,16 @@ impl DiffViewerApp {
         let palette = self.palette();
         let mut close = false;
         let mut prefs_changed = false;
+        // Shortcut chip / reset clicks, applied after the modal
+        // (the rows borrow the bindings while drawing).
+        let mut shortcut_ui_action: Option<ShortcutUiAction> = None;
         let mut diff_settings_changed = false;
         let dialog_width = (ctx.content_rect().width() - 48.0).clamp(320.0, 720.0);
         let narrow = dialog_width < 540.0;
         let nav_width = if narrow { 124.0 } else { 172.0 };
         let label_width = if narrow { 104.0 } else { 132.0 };
         let pane_height = (ctx.content_rect().height() - 260.0).clamp(240.0, 460.0);
-        let matches = settings_search_matches(&self.settings_search);
+        let matches = settings_search_matches(&self.settings_search, &self.shortcuts);
         let matched_ids: Vec<SettingsRowId> = matches.iter().map(|m| m.id).collect();
         let modal = egui::Modal::new(egui::Id::unique("settings_dialog"))
             .frame(
@@ -4416,9 +4941,13 @@ impl DiffViewerApp {
                             "Search settings in every category; typing jumps to the \
                              first match, Enter jumps and clears the search",
                         );
+                    if response.clicked() || response.gained_focus() {
+                        self.shortcut_recording = None;
+                        self.shortcut_error = None;
+                    }
                     if response.changed() {
                         // Typing jumps to the first matching setting.
-                        let first = settings_search_matches(&self.settings_search)
+                        let first = settings_search_matches(&self.settings_search, &self.shortcuts)
                             .into_iter()
                             .next();
                         if let Some(first) = first {
@@ -4471,6 +5000,8 @@ impl DiffViewerApp {
                                             self.settings_tab = entry.tab;
                                             self.settings_highlight = Some(entry.id);
                                             self.settings_search.clear();
+                                            self.shortcut_recording = None;
+                                            self.shortcut_error = None;
                                         }
                                         ui.label(
                                             RichText::new(entry.tab.label()).color(palette.muted),
@@ -4499,6 +5030,8 @@ impl DiffViewerApp {
                                 self.settings_tab = tab;
                                 self.settings_search.clear();
                                 self.settings_highlight = None;
+                                self.shortcut_recording = None;
+                                self.shortcut_error = None;
                             }
                             ui.add_space(4.0);
                         }
@@ -4579,6 +5112,22 @@ impl DiffViewerApp {
                                     row_frame(SettingsRowId::ViewMode).show(ui, |ui| {
                                         ui.horizontal_wrapped(|ui| {
                                             label_col(ui, "View mode");
+                                            let unified_key =
+                                                self.shortcuts.chip_label(ShortcutAction::Unified);
+                                            let split_key =
+                                                self.shortcuts.chip_label(ShortcutAction::Split);
+                                            let view_tooltip = format!(
+                                                "View mode: Unified (one column, {unified_key}) \
+                                                 or Side-by-side (two panels, {split_key})"
+                                            );
+                                            let unified_tooltip = format!(
+                                                "One column: removals and additions together \
+                                                 ({unified_key})"
+                                            );
+                                            let split_tooltip = format!(
+                                                "Two panels: base left, head right; drag the \
+                                                 divider to resize ({split_key})"
+                                            );
                                             if settings_dropdown(
                                                 ui,
                                                 &palette,
@@ -4587,20 +5136,17 @@ impl DiffViewerApp {
                                                     ViewMode::Unified => "Unified",
                                                     ViewMode::Split => "Side-by-side",
                                                 },
-                                                "View mode: Unified (one column, U) or \
-                                                 Side-by-side (two panels, S)",
+                                                &view_tooltip,
                                                 &[
                                                     (
                                                         ViewMode::Unified,
                                                         "Unified",
-                                                        "One column: removals and additions \
-                                                         together (U)",
+                                                        unified_tooltip.as_str(),
                                                     ),
                                                     (
                                                         ViewMode::Split,
                                                         "Side-by-side",
-                                                        "Two panels: base left, head right; \
-                                                         drag the divider to resize (S)",
+                                                        split_tooltip.as_str(),
                                                     ),
                                                 ],
                                                 &mut self.view_mode,
@@ -4742,29 +5288,156 @@ impl DiffViewerApp {
                                     });
                                 }
                                 SettingsTab::Shortcuts => {
-                                    for (i, (keys, action)) in SHORTCUTS.iter().enumerate() {
+                                    for (i, row) in SHORTCUT_ROWS.iter().enumerate() {
                                         row_frame(SettingsRowId::Shortcut(i)).show(ui, |ui| {
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.add_sized([104.0, 28.0], |ui: &mut egui::Ui| {
-                                                    kbd_chip(ui, &palette, keys)
+                                            ui.vertical(|ui| {
+                                                ui.horizontal_wrapped(|ui| {
+                                                    match row {
+                                                        ShortcutRow::Changeable(action) => {
+                                                            let action = *action;
+                                                            let recording =
+                                                                self.shortcut_recording
+                                                                    == Some(action);
+                                                            let label = if recording {
+                                                                "Press a key\u{2026}".to_owned()
+                                                            } else {
+                                                                self.shortcuts
+                                                                    .chip_label(action)
+                                                            };
+                                                            let mut tooltip = if recording {
+                                                                format!(
+                                                                    "Press a key for {} (Esc cancels)",
+                                                                    action.action_label()
+                                                                )
+                                                            } else {
+                                                                format!(
+                                                                    "Click to change the shortcut for {}",
+                                                                    action.action_label()
+                                                                )
+                                                            };
+                                                            if let Some(extra) =
+                                                                action.fixed_extra_key()
+                                                            {
+                                                                tooltip.push_str(&format!(
+                                                                    "; {} always works too",
+                                                                    key_display_name(extra)
+                                                                ));
+                                                            }
+                                                            if !self.shortcuts.is_default(action)
+                                                            {
+                                                                tooltip.push_str(&format!(
+                                                                    "; default {}",
+                                                                    ShortcutBindings::default()
+                                                                        .chip_label(action)
+                                                                ));
+                                                            }
+                                                            if shortcut_chip(
+                                                                ui, &palette, &label, recording,
+                                                                true,
+                                                            )
+                                                            .on_hover_text(tooltip)
+                                                            .clicked()
+                                                            {
+                                                                shortcut_ui_action = Some(
+                                                                    ShortcutUiAction::ToggleRecording(
+                                                                        action,
+                                                                    ),
+                                                                );
+                                                            }
+                                                            ui.label("\u{2014}");
+                                                            ui.label(action.action_label());
+                                                            if !self.shortcuts.is_default(action)
+                                                                && ui
+                                                                    .button("Reset")
+                                                                    .on_hover_text(format!(
+                                                                        "Reset {} to the default {}",
+                                                                        action.action_label(),
+                                                                        ShortcutBindings::default()
+                                                                            .chip_label(action)
+                                                                    ))
+                                                                    .clicked()
+                                                            {
+                                                                shortcut_ui_action = Some(
+                                                                    ShortcutUiAction::Reset(action),
+                                                                );
+                                                            }
+                                                        }
+                                                        ShortcutRow::Fixed {
+                                                            keys,
+                                                            action,
+                                                            why_fixed,
+                                                        } => {
+                                                            shortcut_chip(
+                                                                ui, &palette, keys, false, false,
+                                                            )
+                                                            .on_hover_text(*why_fixed);
+                                                            ui.label("\u{2014}");
+                                                            ui.label(*action);
+                                                        }
+                                                    }
                                                 });
-                                                ui.label("\u{2014}");
-                                                ui.label(*action);
-                                            })
-                                            .response
-                                            .on_hover_text(format!("{keys} \u{2014} {action}"));
+                                                // Conflict / reserved-key message
+                                                // under the row being recorded.
+                                                if let ShortcutRow::Changeable(action) = row {
+                                                    if let Some((error_action, message)) =
+                                                        &self.shortcut_error
+                                                    {
+                                                        if error_action == action {
+                                                            ui.colored_label(
+                                                                palette.error_fg,
+                                                                message,
+                                                            )
+                                                            .on_hover_text(message.clone());
+                                                        }
+                                                    }
+                                                }
+                                            });
                                         });
                                         ui.add_space(2.0);
+                                    }
+                                    if self.shortcuts.any_custom() {
+                                        ui.add_space(6.0);
+                                        if ui
+                                            .button("Reset all shortcuts")
+                                            .on_hover_text(
+                                                "Reset every shortcut to its default key",
+                                            )
+                                            .clicked()
+                                        {
+                                            shortcut_ui_action =
+                                                Some(ShortcutUiAction::ResetAll);
+                                        }
                                     }
                                 }
                             });
                     });
                 });
             });
+        match shortcut_ui_action {
+            Some(ShortcutUiAction::ToggleRecording(action)) => {
+                if self.shortcut_recording == Some(action) {
+                    self.shortcut_recording = None;
+                } else {
+                    self.shortcut_recording = Some(action);
+                }
+                self.shortcut_error = None;
+            }
+            Some(ShortcutUiAction::Reset(action)) => {
+                self.shortcuts.reset(action);
+                self.shortcut_recording = None;
+                self.shortcut_error = None;
+                prefs_changed = true;
+            }
+            Some(ShortcutUiAction::ResetAll) => {
+                self.shortcuts = ShortcutBindings::default();
+                self.shortcut_recording = None;
+                self.shortcut_error = None;
+                prefs_changed = true;
+            }
+            None => {}
+        }
         if close || modal.should_close() {
-            self.settings_open = false;
-            self.settings_search.clear();
-            self.settings_highlight = None;
+            self.close_settings();
         }
         if diff_settings_changed {
             self.on_diff_settings_changed(ctx);
@@ -5303,6 +5976,8 @@ impl DiffViewerApp {
                     })
                 },
             );
+            let prev_key = self.shortcuts.chip_label(ShortcutAction::Prev);
+            let next_key = self.shortcuts.chip_label(ShortcutAction::Next);
             let (swap_clicked, nav_delta, back_clicked) = panel_header_ui(
                 ui,
                 branches.is_some() && commit_view.is_none(),
@@ -5313,6 +5988,8 @@ impl DiffViewerApp {
                 position,
                 &palette,
                 self.split_ratio,
+                &prev_key,
+                &next_key,
             );
             if back_clicked {
                 self.back_to_branch_compare(&ctx);
@@ -7462,6 +8139,7 @@ impl DiffViewerApp {
             context_lines: self.context_lines,
             hide_viewed: self.hide_viewed,
             sidebar_grouping: self.sidebar_grouping,
+            shortcuts: self.shortcuts,
             inputs: inputs.clone(),
         });
         self.last_persisted_inputs = inputs;
@@ -7544,34 +8222,60 @@ impl eframe::App for DiffViewerApp {
         self.ensure_contents(&ctx);
 
         // Keyboard shortcuts (when not typing in a text field). A
-        // focused button is not typing, so j/k/u/s/t keep working
-        // after clicking a control.
+        // focused button is not typing, so the letter shortcuts
+        // keep working after clicking a control. Every binding
+        // below is the user's (Settings > Shortcuts); only copy
+        // and Esc are fixed.
         let typing = is_text_input_focused(&ctx);
-        // Ctrl+, toggles Settings, even while typing / already open.
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Comma)) {
-            self.settings_open = !self.settings_open;
+        // A recording shortcut chip eats the next key press first.
+        self.handle_shortcut_recording(&ctx);
+        let recording = self.shortcut_recording.is_some();
+        // Open Settings toggles even while typing / already open,
+        // unless it was rebound to a plain key (then typing wins).
+        let open_settings = self.shortcuts.get(ShortcutAction::OpenSettings);
+        if !recording
+            && open_settings.pressed(&ctx)
+            && (!typing || open_settings.command || open_settings.alt)
+        {
+            if self.settings_open {
+                self.close_settings();
+            } else {
+                self.settings_open = true;
+            }
         }
-        // Search works in both scopes, so Ctrl+F always focuses it
-        // (but not from behind the Settings modal).
-        if !self.settings_open && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::F))
+        // Search works in both scopes, so Find always focuses it
+        // (but not from behind the Settings modal, and a plain-key
+        // binding does not steal typing).
+        let find = self.shortcuts.get(ShortcutAction::Find);
+        if !recording
+            && !self.settings_open
+            && find.pressed(&ctx)
+            && (!typing || find.command || find.alt)
         {
             ctx.memory_mut(|m| m.request_focus(egui::Id::unique("diff_search_box")));
         }
-        // Ctrl+Enter compares the current provider inputs from
-        // anywhere (but not from behind the Settings modal).
-        if !self.settings_open
-            && ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter))
+        // Compare from anywhere (but not from behind the Settings
+        // modal, and a plain-key binding does not steal typing).
+        let compare = self.shortcuts.get(ShortcutAction::Compare);
+        if !recording
+            && !self.settings_open
+            && compare.pressed(&ctx)
+            && (!typing || compare.command || compare.alt)
         {
             self.branch_popup = None;
             self.run_current_compare(&ctx);
         }
-        // Ctrl/Cmd+C copies the drag selection. A focused text
-        // field keeps its own copy behavior; the browser's copy
-        // event and the key press are both accepted (same text).
+        // Ctrl/Cmd+C copies the drag selection (fixed). A focused
+        // text field keeps its own copy behavior; the browser's
+        // copy event and the key press are both accepted (same
+        // text).
         if !typing && !self.settings_open && self.tab == MainTab::Diff {
             let copy_pressed = ctx.input(|i| {
                 i.events.iter().any(|e| matches!(e, egui::Event::Copy))
-                    || (i.modifiers.command && i.key_pressed(egui::Key::C))
+                    || ((i.modifiers.command || i.modifiers.ctrl)
+                        && !i.modifiers.alt
+                        && !i.modifiers.shift
+                        && i.key_pressed(egui::Key::C))
             });
             if copy_pressed
                 && self.selection_diff_version == self.diff_version
@@ -7587,21 +8291,31 @@ impl eframe::App for DiffViewerApp {
             }
         }
         if !typing && !self.settings_open && self.branch_popup.is_none() {
-            if ctx.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::J)) {
+            // Next/Previous: the changeable binding, plus the
+            // fixed plain arrow key.
+            if self.shortcuts.get(ShortcutAction::Next).pressed(&ctx)
+                || KeyBinding::new(egui::Key::ArrowDown).pressed(&ctx)
+            {
                 self.step_diff(1);
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::ArrowUp) || i.key_pressed(egui::Key::K)) {
+            if self.shortcuts.get(ShortcutAction::Prev).pressed(&ctx)
+                || KeyBinding::new(egui::Key::ArrowUp).pressed(&ctx)
+            {
                 self.step_diff(-1);
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::U)) {
+            if self.shortcuts.get(ShortcutAction::Unified).pressed(&ctx) {
                 self.view_mode = ViewMode::Unified;
                 self.persist_layout();
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::S)) {
+            if self.shortcuts.get(ShortcutAction::Split).pressed(&ctx) {
                 self.view_mode = ViewMode::Split;
                 self.persist_layout();
             }
-            if ctx.input(|i| i.key_pressed(egui::Key::T)) {
+            if self
+                .shortcuts
+                .get(ShortcutAction::ToggleTheme)
+                .pressed(&ctx)
+            {
                 self.theme = self.theme.toggled(system_dark);
                 self.dark = self.theme.resolve_dark(system_dark);
                 self.persist_layout();
@@ -8872,6 +9586,7 @@ const TEXT_FIELD_IDS: &[&str] = &[
     "az_secret",
     "diff_search_box",
     "jump_to_file",
+    "settings_search_box",
 ];
 
 fn is_text_input_focused(ctx: &egui::Context) -> bool {
@@ -8913,25 +9628,72 @@ fn text_field(
 /// Enter was pressed while this field had focus (single-line fields
 /// surrender focus on Enter).
 fn enter_pressed(ui: &egui::Ui, response: &egui::Response) -> bool {
-    // Plain Enter only: Ctrl+Enter is the global Compare shortcut.
-    response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.command)
+    // Plain Enter only: a modified Enter is the global Compare
+    // shortcut (Ctrl+Enter by default, changeable in Settings).
+    response.lost_focus()
+        && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.command && !i.modifiers.alt)
 }
 
-/// Keyboard-shortcut chip (GitHub `<kbd>` style) for Settings.
-fn kbd_chip(ui: &mut egui::Ui, palette: &Palette, keys: &str) -> egui::Response {
-    egui::Frame::new()
-        .fill(palette.panel_bg)
-        .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(6)
-        .inner_margin(Margin::symmetric(6, 2))
-        .show(ui, |ui| {
-            ui.label(
-                RichText::new(keys)
-                    .font(FontId::monospace(12.0))
-                    .color(palette.text),
-            );
-        })
-        .response
+/// Keyboard-shortcut chip (GitHub `<kbd>` style) for Settings:
+/// a fixed-width key button. Changeable shortcuts are clickable
+/// (click, then press a key); while recording it shows
+/// "Press a key\u{2026}" accent-filled. Fixed shortcuts render
+/// the same chip without click sense.
+fn shortcut_chip(
+    ui: &mut egui::Ui,
+    palette: &Palette,
+    keys: &str,
+    recording: bool,
+    clickable: bool,
+) -> egui::Response {
+    let sense = if clickable {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(150.0, 28.0), sense);
+    let painter = ui.painter_at(rect);
+    let fill = if recording {
+        palette.primary_bg
+    } else if clickable && response.hovered() {
+        palette.border
+    } else {
+        palette.panel_bg
+    };
+    painter.rect(
+        rect,
+        6.0,
+        fill,
+        Stroke::new(
+            1.0,
+            if recording {
+                palette.accent
+            } else {
+                palette.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    if clickable && response.has_focus() {
+        painter.rect_stroke(
+            rect.expand(1.5),
+            7.0,
+            Stroke::new(2.0, palette.accent),
+            egui::StrokeKind::Outside,
+        );
+    }
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        keys,
+        FontId::monospace(12.0),
+        if recording {
+            Color32::WHITE
+        } else {
+            palette.text
+        },
+    );
+    response
 }
 
 fn swap_button(ui: &mut egui::Ui, enabled: bool, palette: &Palette) -> egui::Response {
@@ -9014,6 +9776,8 @@ fn panel_header_ui(
     position: Option<PositionInfo>,
     palette: &Palette,
     split_ratio: f32,
+    prev_key: &str,
+    next_key: &str,
 ) -> (bool, isize, bool) {
     const SWAP_W: f32 = 36.0;
     const EDGE: f32 = 10.0;
@@ -9096,9 +9860,9 @@ fn panel_header_ui(
                     icon_button_enabled(ui, palette, Icon::Prev, "Prev file", false, can_prev)
                 }
                 .on_hover_text(if can_prev {
-                    "Previous diff (hunk), then previous file (k / Up)"
+                    format!("Previous diff (hunk), then previous file ({prev_key})")
                 } else {
-                    "Already at the first diff"
+                    "Already at the first diff".to_owned()
                 })
                 .clicked();
                 if prev_clicked {
@@ -9171,9 +9935,9 @@ fn panel_header_ui(
                             )
                         }
                         .on_hover_text(if can_next {
-                            "Next diff (hunk), then next file (j / Down)"
+                            format!("Next diff (hunk), then next file ({next_key})")
                         } else {
-                            "Already at the last diff"
+                            "Already at the last diff".to_owned()
                         })
                         .clicked();
                         if next_clicked {
@@ -10292,6 +11056,7 @@ struct LayoutState {
     context_lines: u32,
     hide_viewed: bool,
     sidebar_grouping: SidebarGrouping,
+    shortcuts: ShortcutBindings,
     inputs: RememberedInputs,
 }
 
@@ -10307,6 +11072,7 @@ impl Default for LayoutState {
             context_lines: 3,
             hide_viewed: false,
             sidebar_grouping: SidebarGrouping::Tree,
+            shortcuts: ShortcutBindings::default(),
             inputs: RememberedInputs::default(),
         }
     }
@@ -10376,6 +11142,63 @@ fn parse_remembered_inputs(value: Option<&serde_json::Value>) -> RememberedInput
     }
 }
 
+/// Custom shortcut bindings as JSON: only actions changed from
+/// their default are written, e.g.
+/// `{"toggle_theme": {"key": "D", "command": true}}`.
+fn shortcuts_json(bindings: &ShortcutBindings) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for action in ShortcutAction::ALL {
+        if bindings.is_default(action) {
+            continue;
+        }
+        let binding = bindings.get(action);
+        map.insert(
+            action.id().to_owned(),
+            serde_json::json!({
+                "key": binding.key.name(),
+                "command": binding.command,
+                "alt": binding.alt,
+                "shift": binding.shift,
+            }),
+        );
+    }
+    serde_json::Value::Object(map)
+}
+
+/// Restore custom bindings over the defaults. Unknown actions,
+/// unparseable keys and bindings that would clash with another
+/// (or a fixed) shortcut are ignored, so a hand-edited state
+/// file can never leave two actions on one key.
+fn parse_shortcuts(value: Option<&serde_json::Value>) -> ShortcutBindings {
+    let mut bindings = ShortcutBindings::default();
+    let Some(value) = value else {
+        return bindings;
+    };
+    for action in ShortcutAction::ALL {
+        let Some(entry) = value.get(action.id()) else {
+            continue;
+        };
+        let Some(key) = entry
+            .get("key")
+            .and_then(|v| v.as_str())
+            .and_then(egui::Key::from_name)
+        else {
+            continue;
+        };
+        let flag = |name: &str| entry.get(name).and_then(|v| v.as_bool()).unwrap_or(false);
+        let binding = KeyBinding {
+            key,
+            command: flag("command"),
+            alt: flag("alt"),
+            shift: flag("shift"),
+        };
+        if bindings.conflict(action, binding).is_none() {
+            bindings.set(action, binding);
+        }
+    }
+    bindings
+}
+
 fn layout_state_json(state: &LayoutState) -> serde_json::Value {
     serde_json::json!({
         "split_ratio": state.split_ratio.clamp(0.2, 0.8),
@@ -10390,6 +11213,7 @@ fn layout_state_json(state: &LayoutState) -> serde_json::Value {
         "context_lines": state.context_lines,
         "hide_viewed": state.hide_viewed,
         "sidebar_grouping": state.sidebar_grouping.as_str(),
+        "shortcuts": shortcuts_json(&state.shortcuts),
         "inputs": remembered_inputs_json(&state.inputs),
     })
 }
@@ -10437,6 +11261,7 @@ fn parse_layout_state(value: &serde_json::Value) -> LayoutState {
             .and_then(|v| v.as_str())
             .and_then(SidebarGrouping::parse)
             .unwrap_or(default.sidebar_grouping),
+        shortcuts: parse_shortcuts(value.get("shortcuts")),
         inputs: parse_remembered_inputs(value.get("inputs")),
     }
 }
@@ -11579,6 +12404,20 @@ mod tests {
             context_lines: 25,
             hide_viewed: true,
             sidebar_grouping: SidebarGrouping::Flat,
+            shortcuts: {
+                let mut bindings = ShortcutBindings::default();
+                bindings.set(
+                    ShortcutAction::ToggleTheme,
+                    KeyBinding {
+                        key: egui::Key::D,
+                        command: true,
+                        alt: false,
+                        shift: true,
+                    },
+                );
+                bindings.set(ShortcutAction::Next, KeyBinding::new(egui::Key::N));
+                bindings
+            },
             inputs,
         };
         let json = layout_state_json(&state);
@@ -11613,12 +12452,20 @@ mod tests {
         assert_eq!(parsed.context_lines, 3);
         assert!(!parsed.ignore_whitespace && !parsed.hide_viewed);
         assert_eq!(parsed.sidebar_grouping, SidebarGrouping::Tree);
+        assert_eq!(parsed.shortcuts, ShortcutBindings::default());
         assert_eq!(parsed.inputs, RememberedInputs::default());
         // Invalid values fall back / clamp instead of breaking startup.
         let bad = serde_json::json!({
             "split_ratio": 9.0, "sidebar_width": 1.0, "theme": "sepia",
             "view_mode": "diagonal", "context_lines": 7,
             "sidebar_grouping": "spiral",
+            "shortcuts": {
+                "toggle_theme": {"key": "Nope", "command": true},
+                "unified": {"key": "S"},
+                "find": {"key": "C", "command": true},
+                "next": {"key": "Down"},
+                "bogus_action": {"key": "Q"}
+            },
             "inputs": {"provider": "bitbucket", "repo_path": 42}
         });
         let parsed = parse_layout_state(&bad);
@@ -11627,6 +12474,25 @@ mod tests {
         assert_eq!(parsed.theme, ThemePref::Dark);
         assert_eq!(parsed.context_lines, 3);
         assert_eq!(parsed.sidebar_grouping, SidebarGrouping::Tree);
+        // Unparseable / clashing custom shortcuts are ignored
+        // (S is Side-by-side, Ctrl+C is copy); Next = Down is its
+        // own fixed arrow, so it is kept.
+        assert_eq!(
+            parsed.shortcuts.get(ShortcutAction::ToggleTheme),
+            ShortcutAction::ToggleTheme.default_binding()
+        );
+        assert_eq!(
+            parsed.shortcuts.get(ShortcutAction::Unified),
+            ShortcutAction::Unified.default_binding()
+        );
+        assert_eq!(
+            parsed.shortcuts.get(ShortcutAction::Find),
+            ShortcutAction::Find.default_binding()
+        );
+        assert_eq!(
+            parsed.shortcuts.get(ShortcutAction::Next),
+            KeyBinding::new(egui::Key::ArrowDown)
+        );
         assert_eq!(parsed.inputs.provider, SourceMode::Local);
         assert_eq!(
             parsed.inputs.repo_path,
@@ -11691,50 +12557,169 @@ mod tests {
 
     #[test]
     fn shortcuts_cover_settings_theme_search_and_copy() {
-        let keys: Vec<&str> = SHORTCUTS.iter().map(|(k, _)| *k).collect();
+        let bindings = ShortcutBindings::default();
+        let keys: Vec<String> = SHORTCUT_ROWS
+            .iter()
+            .map(|row| row.keys_label(&bindings))
+            .collect();
         for expected in [
             "Ctrl+,",
             "T",
             "U",
             "S",
+            "j / Down",
+            "k / Up",
             "Ctrl+F",
             "Enter",
             "Ctrl+Enter",
+            "Down / Up",
             "Ctrl/Cmd+C",
             "Esc",
         ] {
-            assert!(keys.contains(&expected), "{keys:?}");
+            assert!(keys.iter().any(|k| k == expected), "{keys:?}");
         }
-        assert!(SHORTCUTS.iter().all(|(_, action)| !action.is_empty()));
+        assert!(SHORTCUT_ROWS
+            .iter()
+            .all(|row| !row.action_label().is_empty()));
+        // Defaults are not custom; changing one marks only it.
+        assert!(!bindings.any_custom());
+        let mut custom = bindings;
+        custom.set(ShortcutAction::ToggleTheme, KeyBinding::new(egui::Key::D));
+        assert!(custom.any_custom());
+        assert!(!custom.is_default(ShortcutAction::ToggleTheme));
+        assert!(custom.is_default(ShortcutAction::Unified));
+        assert_eq!(custom.chip_label(ShortcutAction::ToggleTheme), "D");
+        // Reset per shortcut and reset all (back to defaults).
+        custom.reset(ShortcutAction::ToggleTheme);
+        assert_eq!(custom, bindings);
+        custom.set(
+            ShortcutAction::Find,
+            KeyBinding {
+                key: egui::Key::G,
+                command: true,
+                alt: true,
+                shift: true,
+            },
+        );
+        assert_eq!(custom.chip_label(ShortcutAction::Find), "Ctrl+Alt+Shift+G");
+        assert_eq!(ShortcutBindings::default(), bindings);
+    }
+
+    #[test]
+    fn shortcut_conflicts_cover_other_and_fixed_keys() {
+        let bindings = ShortcutBindings::default();
+        // Another changeable shortcut.
+        let clash = bindings.conflict(
+            ShortcutAction::ToggleTheme,
+            KeyBinding::command(egui::Key::F),
+        );
+        assert!(clash.unwrap().contains("Find text in the diff"));
+        // Fixed: copy, Enter, branch arrows, Esc, Tab.
+        assert!(bindings
+            .conflict(ShortcutAction::Find, KeyBinding::command(egui::Key::C))
+            .unwrap()
+            .contains("Copy the selected text"));
+        assert!(bindings
+            .conflict(ShortcutAction::Compare, KeyBinding::new(egui::Key::Enter))
+            .is_some());
+        assert!(bindings
+            .conflict(
+                ShortcutAction::Unified,
+                KeyBinding::new(egui::Key::ArrowDown)
+            )
+            .unwrap()
+            .contains("Next diff"));
+        assert!(bindings
+            .conflict(ShortcutAction::Unified, KeyBinding::new(egui::Key::Escape))
+            .unwrap()
+            .contains("fixed"));
+        assert!(bindings
+            .conflict(ShortcutAction::Unified, KeyBinding::new(egui::Key::Tab))
+            .unwrap()
+            .contains("fixed"));
+        assert!(bindings
+            .conflict(ShortcutAction::Unified, KeyBinding::new(egui::Key::Space))
+            .unwrap()
+            .contains("fixed"));
+        // Free combos, incl. modified arrows / Enter, and Next's
+        // own fixed arrow as its main binding.
+        assert!(bindings
+            .conflict(ShortcutAction::ToggleTheme, KeyBinding::new(egui::Key::D))
+            .is_none());
+        assert!(bindings
+            .conflict(
+                ShortcutAction::Next,
+                KeyBinding::command(egui::Key::ArrowDown)
+            )
+            .is_none());
+        assert!(bindings
+            .conflict(ShortcutAction::Next, KeyBinding::new(egui::Key::ArrowDown))
+            .is_none());
+        assert!(bindings
+            .conflict(
+                ShortcutAction::Compare,
+                KeyBinding {
+                    key: egui::Key::Enter,
+                    command: false,
+                    alt: true,
+                    shift: false,
+                }
+            )
+            .is_none());
+        // A custom binding then blocks the same key for others.
+        let mut custom = bindings;
+        custom.set(ShortcutAction::ToggleTheme, KeyBinding::new(egui::Key::D));
+        assert!(custom
+            .conflict(ShortcutAction::Unified, KeyBinding::new(egui::Key::D))
+            .unwrap()
+            .contains("Toggles dark/light"));
     }
 
     #[test]
     fn settings_search_finds_rows_across_categories() {
+        let bindings = ShortcutBindings::default();
         // Shortcut rows read exactly "keys \u{2014} action".
-        let labels: Vec<String> = settings_search_entries()
+        let labels: Vec<String> = settings_search_entries(&bindings)
             .into_iter()
             .map(|e| e.label)
             .collect();
         assert!(labels.iter().any(|l| l == "T \u{2014} Toggles dark/light"));
         assert!(labels.iter().any(|l| l == "Ctrl+, \u{2014} Open Settings"));
         // Typing jumps across categories: theme, diff, shortcuts.
-        let dark = settings_search_matches("dark");
+        let dark = settings_search_matches("dark", &bindings);
         assert_eq!(dark.first().map(|e| e.id), Some(SettingsRowId::Theme));
         assert!(dark.iter().any(|e| e.tab == SettingsTab::Shortcuts));
-        let ws = settings_search_matches("whitespace");
+        let ws = settings_search_matches("whitespace", &bindings);
         assert_eq!(
             ws.first().map(|e| e.id),
             Some(SettingsRowId::HideWhitespace)
         );
         assert_eq!(ws.first().map(|e| e.tab), Some(SettingsTab::Diff));
-        let ctrl = settings_search_matches("ctrl+,");
+        let ctrl = settings_search_matches("ctrl+,", &bindings);
         assert!(ctrl.iter().any(|e| e.tab == SettingsTab::Shortcuts));
         // Multi-term, case-insensitive; empty/no match find nothing.
-        assert_eq!(settings_search_matches("HIDE viewed").len(), 1);
-        assert_eq!(settings_search_matches("show whitespace").len(), 1);
-        assert_eq!(settings_search_matches("show viewed").len(), 1);
-        assert!(settings_search_matches("").is_empty());
-        assert!(settings_search_matches("zzzz").is_empty());
+        assert_eq!(settings_search_matches("HIDE viewed", &bindings).len(), 1);
+        assert_eq!(
+            settings_search_matches("show whitespace", &bindings).len(),
+            1
+        );
+        assert_eq!(settings_search_matches("show viewed", &bindings).len(), 1);
+        assert!(settings_search_matches("", &bindings).is_empty());
+        assert!(settings_search_matches("zzzz", &bindings).is_empty());
+        // Search finds the CURRENT binding text after a rebind,
+        // and no longer the old default keys for that action.
+        let mut custom = bindings;
+        custom.set(
+            ShortcutAction::OpenSettings,
+            KeyBinding::command(egui::Key::Semicolon),
+        );
+        let found = settings_search_matches("ctrl+;", &custom);
+        assert!(found
+            .iter()
+            .any(|e| e.label == "Ctrl+; \u{2014} Open Settings"));
+        assert!(settings_search_matches("ctrl+,", &custom)
+            .iter()
+            .all(|e| e.tab != SettingsTab::Shortcuts));
     }
 
     #[test]

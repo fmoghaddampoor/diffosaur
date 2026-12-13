@@ -202,7 +202,21 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   discreto a destra separato da un divisore, opzioni del popup
   solo testo con la selezionata evidenziata), **Shortcuts**
   (elenco completo solo testo, es. `T — Toggles dark/light`,
-  `Ctrl+, — Open Settings`). Scrivendo nella ricerca si salta al
+  `Ctrl+, — Open Settings`; **click sul chip di una scorciatoia
+  per cambiarla**: il chip mostra "Press a key…" e la prossima
+  combinazione di tasti — con Ctrl/Cmd, Alt, Shift — viene
+  salvata, Esc annulla, un conflitto con un'altra scorciatoia
+  viene spiegato sotto la riga senza salvare; pulsante **Reset**
+  sulla riga modificata e **Reset all shortcuts** per tornare ai
+  default. Modificabili: Open Settings, tema, vista
+  Unified/Side-by-side, Next/Previous (le frecce Giù/Su restano
+  sempre attive come seconda scorciatoia), Find e Compare.
+  Fisse, con tooltip che spiega perché: Invio nei campi/ricerca,
+  Giù/Su nei suggerimenti branch, Ctrl/Cmd+C copia, Esc. Le
+  scorciatoie personalizzate sono persistenti con il layout e
+  la ricerca settings le trova per il testo dei tasti correnti;
+  tooltip e placeholder in tutta l'app mostrano i tasti
+  correnti). Scrivendo nella ricerca si salta al
   primo setting corrispondente in qualsiasi categoria (match
   evidenziati; click su un risultato o Invio per saltare). Ogni
   controllo ha etichetta e tooltip, senza testi di aiuto; righe
