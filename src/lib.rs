@@ -6,7 +6,9 @@ pub mod cli;
 pub mod diff;
 pub mod markdown;
 pub mod mcp;
+pub mod regen;
 pub mod sample;
+pub mod selection;
 pub mod syntax;
 pub mod theme;
 

@@ -106,6 +106,26 @@ impl FileDiff {
     /// (context + added lines). Parts of the file outside the hunks are
     /// not present in a diff, so callers must label this accordingly.
     /// Hunks are separated by a `…` marker line.
+    /// Reconstruct the base-side content visible in the hunks
+    /// (context + removed lines), for whole-file view of a deleted
+    /// file in a sample/patch diff. Same caveat as
+    /// `head_content_from_hunks`: outside the hunks is unknown.
+    pub fn base_content_from_hunks(&self) -> String {
+        let mut out = String::new();
+        for (i, hunk) in self.hunks.iter().enumerate() {
+            if i > 0 {
+                out.push_str("\n\u{2026}\n");
+            }
+            for line in &hunk.lines {
+                if line.kind != LineKind::Added {
+                    out.push_str(&line.text);
+                    out.push('\n');
+                }
+            }
+        }
+        out
+    }
+
     pub fn head_content_from_hunks(&self) -> String {
         let mut out = String::new();
         for (i, hunk) in self.hunks.iter().enumerate() {
@@ -480,6 +500,13 @@ Binary files a/assets/logo.png and b/assets/logo.png differ
         assert!(!diff.files[0]
             .head_content_from_hunks()
             .contains("println!(\"hello\");"));
+    }
+
+    #[test]
+    fn reconstructs_base_content_for_deleted_file() {
+        let diff = parse_unified_diff(SAMPLE);
+        assert_eq!(diff.files[2].base_content_from_hunks(), "gone\n");
+        assert_eq!(diff.files[2].head_content_from_hunks(), "");
     }
 
     #[test]

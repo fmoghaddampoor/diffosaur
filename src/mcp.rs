@@ -32,6 +32,8 @@ fn tools_list() -> Value {
                         "instance": {"type": "string", "description": "GitLab instance URL (default https://gitlab.com)"},
                         "org": {"type": "string", "description": "Azure DevOps organization"},
                         "project": {"type": "string", "description": "Azure DevOps project"},
+                        "context_lines": {"type": "integer", "enum": [3, 10, 25], "default": 3, "description": "Context lines around each change, uniformly for every provider"},
+                        "ignore_whitespace": {"type": "boolean", "default": false, "description": "Hide whitespace-only changes like git diff -w; whitespace-only files are omitted and +/- counts recomputed"},
                         "open_gui": {"type": "boolean", "default": false, "description": "Also open the diff viewer GUI"}
                     },
                     "required": ["repo", "base", "head"]
@@ -44,7 +46,9 @@ fn tools_list() -> Value {
                     "type": "object",
                     "properties": {
                         "patch_text": {"type": "string", "description": "Unified diff text"},
-                        "patch_file": {"type": "string", "description": "Path to a .patch/.diff file"}
+                        "patch_file": {"type": "string", "description": "Path to a .patch/.diff file"},
+                        "context_lines": {"type": "integer", "enum": [3, 10, 25], "default": 3, "description": "Context lines to show (limited to the context the patch carries)"},
+                        "ignore_whitespace": {"type": "boolean", "default": false, "description": "Hide whitespace-only changes like git diff -w; whitespace-only files are omitted and +/- counts recomputed"}
                     }
                 }
             }
@@ -62,8 +66,29 @@ fn config_from_args(args: &Value) -> LaunchConfig {
         instance: get("instance"),
         org: get("org"),
         project: get("project"),
+        ignore_whitespace: Some(
+            args.get("ignore_whitespace")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+        ),
+        context_lines: Some(match args.get("context_lines").and_then(|v| v.as_u64()) {
+            Some(n @ (3 | 10 | 25)) => n as u32,
+            _ => 3,
+        }),
         ..Default::default()
     }
+}
+
+/// Diff-settings flags shared by both GUI spawn paths, so the GUI
+/// opens with the same context/whitespace the summary used.
+#[cfg(not(target_arch = "wasm32"))]
+fn settings_args(config: &LaunchConfig) -> Vec<String> {
+    let settings = config.settings();
+    let mut args = vec!["--context".to_owned(), settings.context_lines.to_string()];
+    if settings.ignore_whitespace {
+        args.push("--ignore-whitespace".to_owned());
+    }
+    args
 }
 
 /// Spawn the GUI as a detached child process with compare arguments.
@@ -98,6 +123,7 @@ fn spawn_gui(config: &LaunchConfig) -> Result<(), String> {
     if let Some(project) = &config.project {
         cmd.arg("--project").arg(project);
     }
+    cmd.args(settings_args(config));
     cmd.stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -171,7 +197,23 @@ fn call_tool(name: &str, args: &Value) -> Value {
             };
             match text {
                 Ok(text) => {
-                    let summary = crate::cli::summary_json("patch", "", "", "", &text, &[]);
+                    let config = config_from_args(args);
+                    let settings = config.settings();
+                    let parsed = crate::diff::parse_unified_diff(&text);
+                    let derived = if settings == crate::regen::DiffSettings::default() {
+                        parsed
+                    } else {
+                        crate::regen::transform_parsed(&parsed, settings)
+                    };
+                    let summary = crate::cli::summary_json_parsed(
+                        "patch",
+                        "",
+                        "",
+                        "",
+                        &derived,
+                        &[],
+                        settings,
+                    );
                     // Open the GUI with the patch (via a temp file when
                     // the caller gave us raw text).
                     #[cfg(not(target_arch = "wasm32"))]
@@ -204,6 +246,7 @@ fn call_tool(name: &str, args: &Value) -> Value {
                                 let _ = std::process::Command::new(exe)
                                     .arg("--patch")
                                     .arg(file)
+                                    .args(settings_args(&config))
                                     .stdin(std::process::Stdio::null())
                                     .stdout(std::process::Stdio::null())
                                     .stderr(std::process::Stdio::null())
@@ -313,6 +356,21 @@ mod tests {
         assert_eq!(tools.len(), 2);
         assert_eq!(tools[0]["name"], "compare_branches");
         assert_eq!(tools[1]["name"], "open_diff");
+        for tool in tools {
+            let props = &tool["inputSchema"]["properties"];
+            assert_eq!(props["context_lines"]["enum"], json!([3, 10, 25]));
+            assert_eq!(props["ignore_whitespace"]["type"], "boolean");
+        }
+        let config = config_from_args(&json!({
+            "provider": "github", "repo": "o/r", "base": "main", "head": "f",
+            "context_lines": 10, "ignore_whitespace": true
+        }));
+        assert_eq!(config.context_lines, Some(10));
+        assert_eq!(config.ignore_whitespace, Some(true));
+        assert_eq!(
+            settings_args(&config),
+            ["--context", "10", "--ignore-whitespace"]
+        );
     }
 
     #[test]
@@ -328,5 +386,21 @@ mod tests {
         let summary: Value = serde_json::from_str(text).unwrap();
         assert_eq!(summary["files_changed"], 1);
         assert_eq!(summary["additions"], 1);
+
+        // Ignore-whitespace omits the whitespace-only file.
+        let response = handle_message(&json!({
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "open_diff", "arguments": {
+                "patch_text": "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-  old\n+old\n",
+                "ignore_whitespace": true, "context_lines": 10
+            }}
+        }))
+        .unwrap();
+        let text = response["result"]["content"][0]["text"].as_str().unwrap();
+        let summary: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(summary["files_changed"], 0);
+        assert_eq!(summary["additions"], 0);
+        assert_eq!(summary["ignore_whitespace"], true);
+        assert_eq!(summary["context_lines"], 10);
     }
 }

@@ -54,12 +54,13 @@ La build web legge i parametri dalla query string, così uno strumento AI
 (o uno script) può aprire direttamente un confronto:
 
 ```
-https://tuo-host/diffosaur/?provider=github&repo=owner/repo&base=main&head=feature&theme=dark&view=split
+https://tuo-host/diffosaur/?provider=github&repo=owner/repo&base=main&head=feature&theme=dark&view=split&context=10&ignore_whitespace=1
 ```
 
 Parametri: `provider` (`github|gitlab|azure`), `repo`, `base`, `head`,
-`instance` (GitLab), `org`/`project` (Azure), `theme` (`dark|light`),
-`view` (`unified|split`).
+`instance` (GitLab), `org`/`project` (Azure), `theme` (`dark|light|system`),
+`view` (`unified|split`), `context` (`3|10|25`),
+`ignore_whitespace` (`1|true|yes`).
 
 ## Confrontare due branch
 
@@ -73,17 +74,51 @@ confronto (non è mostrato per diff di esempio o da file `.patch` trascinato, ch
   branch locali o remote-tracking, es. `main` vs `origin/feature`:
   è così che si confronta locale vs remoto. Con "git fetch first"
   aggiorna prima i ref remoti. I commit sono `git log base..head`.
+  I campi base/head hanno **autocomplete dei branch**: dropdown con
+  icona+tooltip, suggerimenti da `git branch -a` (locali e
+  remote-tracking, es. `origin/feature`) filtrati mentre scrivi,
+  frecce Su/Giù per scegliere, Invio per selezionare, Esc per
+  chiudere e pulsante Refresh nel popup. La lista è in cache: git
+  viene eseguito solo al focus/apertura del campo, al cambio di
+  percorso repo (al focus successivo), al Refresh o dopo un
+  "git fetch first", mai a ogni frame o tasto.
+- **Compare** è il pulsante primario (accento): resta disabilitato,
+  con tooltip che elenca cosa manca, finché gli input del provider
+  non sono completi (nel browser, Local spiega che serve il desktop).
+  Invio in un campo provider oppure Ctrl+Invio da ovunque esegue il
+  confronto.
+- **Ultimi input ricordati**: provider, repo, base/head e i campi
+  specifici di ogni provider (istanza/progetto GitLab,
+  org/project/repo Azure, "git fetch first") sono salvati con lo
+  stato layout/preferenze e ripristinati all'avvio, così cambiare
+  provider non perde i valori scritti. I token non sono mai salvati
+  (vedi sotto); all'avvio viene comunque mostrato il diff di esempio
+  e un avvio CLI/deep link sovrascrive i campi che specifica.
 - **GitHub**: `owner/repo` + branch base/head, via compare API
   (`Accept: application/vnd.github.diff` per il diff, JSON per i commit).
+  Per contesto espanso / ignora-whitespace scarica i contenuti
+  base/head (contents API raw, lato base al merge-base
+  `merge_base_commit`) e rigenera il diff in locale.
 - **GitLab**: URL istanza (default `https://gitlab.com`, quindi anche
   self-hosted) + progetto `group/project` + base/head, via
   `GET /api/v4/projects/:id/repository/compare?from=…&to=…`.
+  Per contesto espanso / ignora-whitespace scarica i contenuti
+  base/head (files raw, lato base al merge-base via
+  `repository/merge_base`) e rigenera il diff in locale.
 - **Azure DevOps**: organization, project, repository, base/head.
-  Usa la REST API 7.1 (`diffs/commits` per i file cambiati, `commits`
-  per la lista commit) e genera il diff unificato localmente dai
-  contenuti base/target (crate `similar`). **Nota:** implementato sulle
-  forme documentate dell'API e testato con fixture JSON, ma non ancora
-  verificato end-to-end con un'organizzazione/PAT reali.
+  Usa la REST API 7.1 (`diffs/commits` con `diffCommonCommit=true` e
+  `$top` esplicito — il default documentato è 100 cambiamenti — per i
+  file cambiati, `commits` per la lista commit, `items` con
+  `Accept: application/octet-stream` e `resolveLfs=true` per i
+  contenuti) e genera il diff unificato localmente dai contenuti
+  merge-base (`commonCommit`)/target (crate `similar`), quindi
+  three-dot come git locale/GitHub; rinomine via `originalPath`,
+  immagini/binari come entry binarie, e avviso se Azure tronca
+  comunque la lista (`allChangesIncluded: false`). **Nota:**
+  implementato sulle forme documentate dell'API 7.1 e testato con
+  fixture JSON (parsing compare/commit/per-commit, URL, errori),
+  ma non ancora verificato end-to-end con un'organizzazione/PAT
+  reali: la verifica live resta in attesa di org/PAT dell'utente.
 - **Drag & drop**: **trascina** un file `.patch`/`.diff`, un'immagine, o
   (desktop) la cartella di un repo nella finestra. (La modalità
   "incolla diff" non c'è più nella GUI; da CLI/MCP resta `--patch` /
@@ -105,10 +140,13 @@ accettato da riga di comando (per non finire in cronologia shell/processi).
 - **Azure DevOps**: PAT con scope *Code: Read* (User settings →
   Personal access tokens). Inviato come Basic auth con username vuoto.
 
-Errori 401/403/404 mostrano messaggi distinti (token errato vs permessi
-vs repo/branch non trovato; i repo privati senza token valido danno 404).
-Per il `--summary` headless su repo privati, imposta la variabile
-d'ambiente `DIFFOSAUR_TOKEN`.
+Errori 401/403/404 mostrano messaggi distinti e specifici per
+provider (per Azure: PAT non valido/scaduto vs scope *Code: Read* o
+accesso mancante vs org/project/repo/branch non trovato o non
+visibile al PAT; i repo privati senza token valido danno spesso 404),
+con il messaggio `message` restituito dall'API quando presente.
+Per il `--summary` headless su repo privati (anche Azure), imposta la
+variabile d'ambiente `DIFFOSAUR_TOKEN`.
 
 ## Funzioni principali
 
@@ -116,17 +154,21 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   bordo, accento blu, verde/rosso diff e highlight di parola più forte;
   pulsanti arrotondati 6px, header file su barra subtle con chevron di
   collasso, statistiche +/-, occhio Viewed e menu "..." (copia path,
-  apri in VS Code, whole file, mark viewed). È un viewer: niente
+  apri in VS Code/Web IDE, whole file, mark viewed). È un viewer: niente
   funzioni social GitHub (approve/review/merge).
 - **Barra superiore organizzata** come GitHub "Files changed": titolo,
-  tab Diff/Commits e navigazione file a sinistra; icona tema e
-  **dropdown provider** (Local/GitHub/GitLab/Azure DevOps, ognuno con
-  icona e tooltip) allineati a destra; sotto, i campi del provider
-  scelto, poi barra
-  impostazioni diff con riepilogo "N changed files with +X additions
-  and -Y deletions", dropdown Unified/Side-by-side, menu **Diff
-  settings** (hide whitespace, righe di contesto, vista), **Expand
-  all / Collapse all** e ricerca nel diff.
+  tab Diff/Commits a sinistra; **dropdown provider** (Local/GitHub/
+  GitLab/Azure DevOps, ognuno con icona e tooltip) e pulsante
+  ingranaggio che apre direttamente **Settings** allineati a destra
+  (Ctrl+, apre Settings); sotto, i campi del provider scelto con
+  **Compare** primario, poi la barra diff con chip Sample/Patch quando
+  rilevante, riepilogo "N changed files with +X additions and
+  -Y deletions", checkbox **All files**, ricerca nel diff (con
+  pulsante di cancellazione e Prev/Next match disabilitati senza
+  match) e Load sample. Tema, vista, whitespace e contesto stanno
+  solo in Settings, senza duplicati nelle barre. Errori con icona e
+  pulsante di chiusura; stati vuoti (nessun file, nessun commit,
+  filtro senza match) con le azioni che li risolvono.
 - **Tooltip ovunque**: ogni pulsante/controllo spiega cosa fa al passaggio
   del mouse, con scorciatoia da tastiera quando esiste; i controlli
   disabilitati (es. Swap senza entrambi i branch) spiegano perché.
@@ -135,29 +177,60 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   sul divisore, con margine ai lati) e il bordo della lista
   file; la lista file si può anche collassare/espandere con « / ».
   Rapporto split, larghezza e stato collassato della sidebar sono
-  persistenti (file locale / localStorage; mai token).
-- **Vista unificata / side-by-side** da un dropdown in toolbar
+  persistenti insieme alle preferenze di Settings (tema, vista, hide
+  whitespace, contesto, hide viewed; file locale / localStorage; mai
+  token).
+- **Vista unificata / side-by-side** da Settings → Diff
   (scorciatoie `u`/`s`); numeri di
   riga vecchi/nuovi, righe verdi/rosse stile GitHub. In side-by-side i
   pannelli occupano la larghezza visibile e le righe lunghe vengono
   tagliate dentro il proprio pannello.
-- **Tema chiaro/scuro** con pulsante icona sole/luna in toolbar
-  (scorciatoia `t`).
+- **Settings** (ingranaggio in alto a destra, o Ctrl+,):
+  dialogo modale stile GitHub con tab **Appearance** (tema Light/Dark/
+  System, scorciatoia `t` accanto alla scelta), **Diff** (vista
+  Unified/Side-by-side, righe di contesto 3/10/25, hide whitespace,
+  hide viewed files) e **Shortcuts** (elenco completo). Ogni controllo
+  ha icona, etichetta e tooltip, senza testi di aiuto; righe con
+  colonna etichette allineata, opzioni come pulsanti icona+etichetta e
+  larghezza del dialogo adattata alla finestra (niente overflow su
+  finestre strette). Le preferenze sono persistenti e un avvio
+  CLI/deep link le sovrascrive solo se le specifica esplicitamente.
 - **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
-  campo **Jump to file**, click per un singolo file o tutti. Pulsanti
-  **Prev** (a sinistra) e **Next** (a destra) sopra i pannelli: ogni
-  pressione salta al diff (hunk) successivo/precedente nel file,
-  scorrendo la vista, e finiti gli hunk passa al file
+  campo **Jump to file** (con pulsante di cancellazione), click per
+  un singolo file o tutti. A destra nell'intestazione della sidebar,
+  un **dropdown di raggruppamento** apre un menu con opzioni in stile
+  checkbox (☑ sull'attiva, icona+tooltip ciascuna): **Tree** raggruppa
+  per cartella (icone cartella aperta/chiusa e file, cartelle
+  collassabili, catene di cartelle a figlio unico compattate tipo
+  `src/ui`, aggregati +/- e conteggio file per cartella) e **Flat**
+  mostra una riga per file con percorso completo. La scelta è
+  persistente; entrambe le modalità sono virtualizzate (righe
+  appiattite in cache, ricostruite solo quando cambiano diff, filtro,
+  hide-viewed, viewed, raggruppamento o cartelle collassate: 10.000
+  file restano fluidi) e rispettano filtro Jump to file (le cartelle
+  si espandono per mostrare i match, quelle vuote spariscono),
+  hide-viewed, occhio Viewed, selezione e checkbox All files.
+  In entrambe le modalità lettera e icona file hanno il **colore di
+  stato**: aggiunto verde, modificato ambra/giallo, cancellato rosso,
+  rinominato blu (stessi colori nell'header del file nel diff).
+  Pulsanti **Prev** (a sinistra) e **Next** (a destra) sopra i
+  pannelli: ogni pressione salta al diff (hunk) successivo/precedente
+  nel file, scorrendo la vista, e finiti gli hunk passa al file
   successivo/precedente (frecce, `j`/`k`); hunk corrente evidenziato.
-- **Selezione file**: il dropdown con icona **All files / Single file**
-  accanto alla barra di ricerca sceglie la modalità: **All files** mostra
-  tutti i file insieme nello stesso diff e disabilita la ricerca (campo
-  grigio, tooltip esplicativo); **Single file** mostra un solo file e
-  riabilita la ricerca. Cliccare un file nella lista passa
-  automaticamente a Single file. Nessun duplicato nella sidebar.
+  Prev/Next si disabilitano al primo/ultimo stop con tooltip che lo
+  spiega, e accanto a Next la **posizione corrente** ("File 3/14 ·
+  Hunk 2/5", compatta su finestre strette) è mostrata una sola volta:
+  il progresso Viewed sta solo nella sidebar (o, a sidebar collassata,
+  come conteggio nella striscia), la posizione solo sopra i pannelli.
+- **Selezione file**: la checkbox con icona **All files** accanto alla
+  barra di ricerca sceglie la modalità: selezionata mostra tutti i file
+  insieme nello stesso diff, deselezionata un solo file. Cliccare un
+  file nella lista deseleziona la checkbox; selezionarla cancella la
+  selezione singola. Nessun duplicato nella sidebar. Ogni file si
+  collassa/espande con il suo chevron e con l'occhio Viewed.
 - **Occhio "Viewed"** disegnato in GPU: marca i file visti, li collassa
-  e de-enfatizza, mostra il progresso `n/m files viewed`, opzione per
-  nasconderli. Lo stato è persistente (file locale sul desktop,
+  e de-enfatizza, mostra il progresso `n/m files viewed`; l'opzione
+  per nasconderli è in Settings → Diff (**Hide viewed files**). Lo stato è persistente (file locale sul desktop,
   `localStorage` sul web).
 - **Commit**: tab con hash breve, autore, data e oggetto dei commit tra
   base e head, come in Azure DevOps. **Click su un commit** (hash o
@@ -171,8 +244,8 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   side-by-side mostrano hash genitore/commit al loro interno, lo Swap
   non è mostrato, e il pulsante **All changes** (icona freccia indietro
   + tooltip, sopra i pannelli e nella tab Commits) torna al confronto
-  completo tra branch. Prev/Next per hunk, dropdown All files/Single
-  file e ricerca funzionano come nel confronto completo.
+  completo tra branch. Prev/Next per hunk, checkbox All files e
+  ricerca funzionano come nel confronto completo.
 - **Immagini** PNG/JPEG/GIF/WebP/BMP cambiate: before/after
   side-by-side, slider, toggle; gestite aggiunte/cancellazioni.
   I byte arrivano da `git show ref:path` (locale), contents API raw
@@ -183,25 +256,63 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   anteprima renderizzata (renderer leggero proprio: titoli, grassetto/
   corsivo/codice, liste, citazioni, blocchi di codice, link come testo).
   La preview ricostruisce il contenuto head dagli hunk (contesto + righe
-  aggiunte) ed è etichettata come tale.
+  aggiunte); la ricostruzione è etichettata nel tooltip del pulsante,
+  senza testi di aiuto visibili nell'interfaccia.
 - **Syntax highlighting** leggero (tokenizer proprio): Rust,
   TypeScript/JavaScript, Python e fallback generico (JSON/TOML/Markdown…),
   colori GitHub in entrambi i temi, composto con gli sfondi +/-.
 - **Word-level diff**: nelle righe accoppiate sono evidenziate solo le
   parole cambiate, con sfondo più forte.
-- **Selezione testo**: trascina per selezionare (anche tra righe),
-  doppio click per la parola, Ctrl/Cmd+C per copiare, tasto destro per
-  il menu "Copy line". Le altre occorrenze del testo selezionato
-  vengono evidenziate nel diff visibile.
-- **Ignora whitespace**: in locale passa `-w` a git; con gli altri
-  provider nasconde le coppie di righe che differiscono solo per spazi.
-- **Contesto / whole file**: contesto 3/10/25 righe (git locale e
-  generazione Azure; le API compare di GitHub/GitLab hanno contesto
-  fisso) e vista dell'intero file head per il file selezionato.
+- **Selezione testo**: modello di selezione proprio sulle righe del
+  diff (niente label egui): trascina per selezionare tra righe, hunk
+  e file, in vista unificata e side-by-side, in All files e Single
+  file, nel confronto tra branch e nel diff di un singolo commit
+  (anche nel whole-file). In side-by-side, finché il drag resta in un
+  pannello viene selezionato e copiato solo quel lato; se attraversa
+  il divisore la selezione diventa lineare tra i due pannelli e la
+  copia segue l'ordine visivo (cella base, poi cella head, riga per
+  riga). Attraversando un hunk o un file, la copia include
+  l'intestazione `@@ … @@` o il percorso del file come riga propria.
+  Doppio click seleziona la parola, triplo click la riga, Shift+click
+  estende la selezione, Ctrl/Cmd+C copia, Esc o click su
+  un'intestazione hunk la cancella, tasto destro apre il menu
+  "Copy selection" / "Copy line" (icona + tooltip). Tenendo il drag
+  vicino al bordo della lista virtualizzata lo scroll avanza da solo.
+  Le altre occorrenze del testo selezionato (selezione su una sola
+  riga) vengono evidenziate nel diff visibile. La selezione è
+  memorizzata come intervallo riga/colonna: evidenziare una riga
+  visibile costa O(1) e il testo viene estratto solo a fine drag o
+  alla copia, quindi virtualizzazione e diff enormi restano fluidi.
+- **Ignora whitespace**: uniforme per tutti i provider, con la stessa
+  semantica di `git diff -w` (locale: `-w` a git; GitHub/GitLab/Azure:
+  rigenerazione dai contenuti con confronto che ignora tutti gli
+  spazi, crate `similar`). Le modifiche solo-whitespace spariscono,
+  i file con sole modifiche whitespace sono nascosti (come con
+  `git -w`; rinomine/aggiunte/cancellazioni restano, senza hunk
+  testuali), le statistiche +/- sono ricalcolate sul diff mostrato
+  e le righe vuote aggiunte restano visibili (come con `git -w`).
+  Vale anche in vista singolo commit, CLI `--ignore-whitespace`/`-w`
+  e MCP `ignore_whitespace`. Per sample/patch il filtro si applica
+  agli hunk presenti nel patch.
+- **Contesto / whole file**: contesto 3/10/25 righe uniforme per
+  Local/GitHub/GitLab/Azure, anche in vista singolo commit: le API
+  compare hanno contesto fisso, quindi per GitHub/GitLab i contenuti
+  base (al merge-base, o al genitore in vista commit) e head vengono
+  scaricati una volta sola, messi in cache per il confronto corrente
+  e il diff è rigenerato in locale con `similar` al contesto scelto;
+  i toggle successivi riusano la cache senza nuovi fetch (fetch con
+  concorrenza limitata). Azure riusa i contenuti già scaricati.
+  Whole file uniforme: intero file head (base per i cancellati, al
+  merge-base/genitore) da Local/GitHub/GitLab/Azure, riusando la
+  cache contenuti quando presente; per sample/patch è ricostruito
+  dagli hunk ed etichettato solo nel tooltip del pulsante. Per
+  sample/patch il contesto non può superare quello presente nel
+  patch (può solo ridursi).
 - **Ricerca nel diff**: conteggio match, highlight, Prev/Next match
-  con salto al file giusto. Ctrl+F mette a fuoco la ricerca. La ricerca
-  è disabilitata in modalità All files (dropdown accanto alla barra di
-  ricerca): passa a Single file per cercare.
+  con salto al match. Ctrl+F mette a fuoco la ricerca in entrambe le
+  modalità: con **All files** selezionata cerca in tutti i file
+  mostrati (highlight e salto attraversano i file, restando in All
+  files), deselezionata cerca solo nel file mostrato.
 - **Diff enormi / performance**: lista righe di testo virtualizzata
   (`show_viewport` + offset in cache + ricerca binaria del viewport) e
   lista file virtualizzata (`show_rows`): vengono disegnate solo le
@@ -209,7 +320,10 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   cambiate (test di stress nel repo). Statistiche +/-, ricerca e
   filtro file sono in cache e non vengono ricalcolati a ogni frame;
   coppie side-by-side e controparti word-diff sono risolte una volta
-  sola quando la lista righe viene costruita. Le viste speciali
+  sola quando la lista righe viene costruita. Contesto/whitespace:
+  il confronto di default (3 righe, whitespace visibile) non scarica
+  contenuti aggiuntivi; la rigenerazione avviene solo al cambio di
+  impostazioni o all'arrivo dei contenuti, mai a ogni frame. Le viste speciali
   (immagini/preview/whole-file) valgono per pochi file alla volta:
   con migliaia di file visibili resta attiva la lista virtualizzata.
 - **Icone e tooltip**: ogni pulsante, dropdown e menu ha un'icona
@@ -221,9 +335,26 @@ d'ambiente `DIFFOSAUR_TOKEN`.
   i pannelli nella striscia sopra, con Prev a sinistra e Next a
   destra); in vista unificata li mostrano solo i campi di input.
 - **Apri in VS Code**: desktop locale `code -g path:line`; GitHub apre
-  il link `github.dev` corrispondente.
-- **Scorciatoie**: `j`/`k`/frecce diff (hunk) successivo/precedente, poi file, `u` vista
-  unificata, `s` side-by-side, `t` tema, Ctrl+F ricerca.
+  il link `github.dev` del file; GitLab apre il **Web IDE** GitLab
+  (editor basato su VS Code sull'istanza, anche self-hosted:
+  `/-/ide/project/<progetto>/edit/<branch>/-/<path>`; GitLab non ha
+  una route `vscode.dev`, e in vista singolo commit il link va alla
+  vista file GitLab a quel commit); Azure DevOps apre VS Code for
+  the Web con la forma documentata `vscode.dev/dev.azure.com/<org>/
+  <project>/_git/<repo>?path=/<path>&version=GB<branch>` (`GC<commit>`
+  in vista commit; `vscode.dev/azure` è Cloud Shell, non Azure
+  Repos). Etichetta e tooltip del pulsante nominano la destinazione
+  effettiva. File cancellati si aprono dal lato base.
+- **Scorciatoie**: Ctrl+, Settings, `j`/`k`/frecce diff (hunk)
+  successivo/precedente poi file, `u` vista unificata, `s`
+  side-by-side, `t` tema, Ctrl+F ricerca, Invio in un campo provider
+  = Compare (nei suggerimenti branch seleziona), Ctrl+Invio Compare
+  da ovunque, Su/Giù nei suggerimenti branch, Invio nella ricerca =
+  match successivo, Ctrl/Cmd+C copia la selezione, Esc la cancella /
+  chiude Settings o i suggerimenti (elenco completo in Settings →
+  Shortcuts). I pulsanti disegnati hanno anello di focus da tastiera
+  visibile e le scorciatoie a lettera funzionano anche quando un
+  pulsante ha il focus (solo i campi di testo le bloccano).
 
 ## Chiamarlo da Claude Code, Codex, Antigravity, Orca
 
@@ -239,9 +370,11 @@ diffosaur compare --provider github --repo owner/repo --base main --head feature
 diffosaur compare --provider gitlab --instance https://gitlab.com --repo group/project --base main --head feature
 diffosaur compare --provider azure --org ORG --project P --repo R --base main --head feature
 diffosaur --patch change.patch --theme light --view split
+diffosaur compare --provider github --repo owner/repo --base main --head feature --context 25 --ignore-whitespace
 
 # Headless: JSON su stdout, nessuna GUI (per script e AI tool)
 diffosaur compare --repo . --base main --head HEAD --summary
+diffosaur compare --provider gitlab --repo group/project --base main --head feature --context 10 -w --summary
 diffosaur --help
 ```
 
@@ -254,6 +387,9 @@ diffosaur mcp
 Tool esposti: `compare_branches` (provider/repo/base/head → riepilogo
 JSON, con `open_gui: true` apre anche la GUI) e `open_diff`
 (`patch_text` o `patch_file` → apre la GUI e restituisce il riepilogo).
+Entrambi accettano `context_lines` (3/10/25) e `ignore_whitespace`,
+applicati allo stesso modo in riepilogo e GUI; il JSON riporta
+`context_lines`/`ignore_whitespace` e conteggi ricalcolati.
 
 Configurazione generica in formato `mcpServers` (adatta il percorso del
 binario; ogni strumento ha il suo file di config — es. `.mcp.json` per
@@ -282,13 +418,24 @@ args = ["mcp"]
 ## Limiti noti della v1
 
 - **Azure DevOps** non verificato end-to-end senza org/PAT reali;
-  parsing e generazione diff sono coperti da test con fixture.
-  Nel `--summary` headless Azure non riporta conteggi +/- (servirebbero
-  i contenuti di ogni file; la GUI li calcola).
-- **Selezione testo**: egui seleziona tra label adiacenti (drag
-  multi-riga, doppio click, Ctrl+C funzionano), ma la selezione non
-  attraversa pannelli/aree di scroll diverse e il menu contestuale
-  copia l'intera riga come fallback documentato.
+  parsing, generazione diff, URL ed errori sono coperti da test con
+  fixture sulle forme documentate REST 7.1. Nel `--summary` headless
+  Azure riporta conteggi +/- scaricando i contenuti di ogni file
+  cambiato (fetch sequenziali: più lento su diff grandi; se Azure
+  tronca la lista cambiamenti il JSON include `"truncated": true`).
+- **Selezione testo**: copre le righe di testo del diff e del
+  whole-file, anche tra pannelli side-by-side; restano fuori
+  l'anteprima Markdown renderizzata e le immagini (un file in
+  preview/immagine attraversato dal drag contribuisce solo con il
+  suo percorso nella copia). L'autoscroll durante il drag vale per
+  la lista virtualizzata principale; nei corpi speciali (whole-file,
+  preview) si può usare la rotella durante il drag. Cambiare vista
+  (unificata/side-by-side), diff, file visibili o stato
+  whole-file/preview/collasso di un file selezionato cancella la
+  selezione, perché le posizioni riga/colonna non sarebbero più
+  valide. Verificata con test unitari su intervalli, estrazione e
+  parola; interazione mouse non verificata visivamente in ambiente
+  headless.
 - **Virtualizzazione**: riguarda le righe di diff testuale; corpi
   speciali (immagini, preview Markdown, whole-file) sono renderizzati
   normalmente. Le righe lunghe non vanno a capo (scroll orizzontale).
@@ -296,15 +443,29 @@ args = ["mcp"]
   niente tabelle/immagini/HTML nel renderer leggero.
 - **Syntax highlighting**: per riga; commenti a blocco multi-riga e
   template literal sono approssimati.
-- **Contesto espanso**: solo git locale (e generazione Azure); le API
-  compare di GitHub/GitLab restituiscono contesto fisso.
+- **Contesto/whitespace remoti**: per GitHub/GitLab richiedono lo
+  scaricamento dei contenuti base/head dei file cambiati (una volta,
+  in cache per il confronto; lato base al merge-base). Se il
+  merge-base o i contenuti di alcuni file non sono scaricabili, quei
+  file restano sul diff del provider (whitespace filtrato dagli
+  hunk, contesto come inviato) con avviso nella status bar / nel
+  JSON (`contents_failed`/`note`). File molto grandi o submodule
+  possono fallire il fetch contenuti e ricadere in questo caso.
+  Per sample/patch il contesto è limitato a quello nel patch.
+  Implementato sulle forme documentate delle API e coperto da test
+  unitari (rigenerazione, contesto, whitespace, URL, parsing
+  merge-base); non verificato end-to-end con repo GitHub/GitLab
+  reali in ambiente headless.
 - **Diff per-commit Azure**: implementato sulle forme documentate
   dell'API 7.1 (`diffs/commits`/`commits/:id/changes`, contenuti con
   `versionType=commit`), non ancora verificato end-to-end con
   org/PAT reali, come il resto del provider Azure.
 - **GitLab self-hosted nel browser**: l'istanza deve permettere CORS
   verso l'origine della pagina.
-- **VS Code**: solo locale desktop e link github.dev per GitHub.
+- **VS Code**: locale desktop, `github.dev` per GitHub, Web IDE
+  GitLab per GitLab (vista file in vista singolo commit) e link
+  `vscode.dev` per Azure DevOps; costruzione URL coperta da test
+  unitari, apertura live non verificata in ambiente headless.
 
 ## Prossimi passi
 
@@ -316,7 +477,7 @@ deep link pronti da condividere.
 ## Test
 
 ```sh
-cargo test                 # parser diff, markdown, syntax, provider, CLI, MCP
+cargo test                 # parser diff, selezione, markdown, syntax, provider, CLI, MCP
 cargo check                # desktop
 cargo check --target wasm32-unknown-unknown
 ```

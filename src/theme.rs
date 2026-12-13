@@ -3,6 +3,57 @@
 
 use eframe::egui::{Color32, Context, Margin, Vec2, Visuals};
 
+/// User's theme choice. `System` follows the OS/browser preference
+/// (egui reports it via `Context::system_theme`); when the platform
+/// does not report one, it resolves to dark (the app default).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ThemePref {
+    #[default]
+    Dark,
+    Light,
+    System,
+}
+
+impl ThemePref {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ThemePref::Dark => "dark",
+            ThemePref::Light => "light",
+            ThemePref::System => "system",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "dark" => Some(ThemePref::Dark),
+            "light" => Some(ThemePref::Light),
+            "system" => Some(ThemePref::System),
+            _ => None,
+        }
+    }
+
+    /// Resolve to "is dark". `system_dark` is the platform preference,
+    /// if it reports one.
+    pub fn resolve_dark(self, system_dark: Option<bool>) -> bool {
+        match self {
+            ThemePref::Dark => true,
+            ThemePref::Light => false,
+            ThemePref::System => system_dark.unwrap_or(true),
+        }
+    }
+
+    /// The explicit opposite of the currently resolved theme (the
+    /// `t` shortcut): toggling out of `System` lands on the explicit
+    /// theme the user asked to see.
+    pub fn toggled(self, system_dark: Option<bool>) -> Self {
+        if self.resolve_dark(system_dark) {
+            ThemePref::Light
+        } else {
+            ThemePref::Dark
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub dark: bool,
@@ -22,9 +73,18 @@ pub struct Palette {
     pub code_fg: Color32,
     pub link: Color32,
     pub accent: Color32,
+    /// Fill for primary / selected controls (white text on top):
+    /// a shade darker than `accent` in dark mode so white labels
+    /// keep enough contrast.
+    pub primary_bg: Color32,
+    pub primary_hover_bg: Color32,
     pub success: Color32,
+    /// Amber for modified files / warnings (GitHub attention fg).
+    pub warning: Color32,
     pub added_word_bg: Color32,
     pub removed_word_bg: Color32,
+    /// Text-selection highlight (GitHub Primer selection colors).
+    pub selection_bg: Color32,
     pub error_bg: Color32,
     pub error_fg: Color32,
 }
@@ -47,15 +107,19 @@ impl Palette {
             removed_bg: rgb(255, 235, 233),
             removed_gutter: rgb(255, 206, 203),
             hunk_bg: rgb(221, 244, 255),
-            hunk_fg: rgb(101, 109, 118),
-            gutter_fg: rgb(110, 119, 129),
+            hunk_fg: rgb(5, 80, 174),
+            gutter_fg: rgb(101, 109, 118),
             code_bg: rgb(239, 241, 243),
             code_fg: rgb(31, 35, 40),
             link: rgb(9, 105, 218),
             accent: rgb(9, 105, 218),
+            primary_bg: rgb(9, 105, 218),
+            primary_hover_bg: rgb(8, 88, 184),
             success: rgb(26, 127, 55),
+            warning: rgb(154, 103, 0),
             added_word_bg: rgb(172, 238, 187),
             removed_word_bg: rgb(255, 206, 203),
+            selection_bg: rgb(182, 227, 255),
             error_bg: rgb(255, 235, 233),
             error_fg: rgb(209, 36, 47),
         }
@@ -75,14 +139,18 @@ impl Palette {
             removed_gutter: rgb(93, 35, 40),
             hunk_bg: rgb(18, 35, 55),
             hunk_fg: rgb(121, 192, 255),
-            gutter_fg: rgb(110, 118, 129),
+            gutter_fg: rgb(132, 141, 151),
             code_bg: rgb(52, 58, 66),
             code_fg: rgb(230, 237, 243),
             link: rgb(47, 129, 247),
             accent: rgb(47, 129, 247),
+            primary_bg: rgb(31, 111, 235),
+            primary_hover_bg: rgb(17, 88, 199),
             success: rgb(63, 185, 80),
+            warning: rgb(210, 153, 34),
             added_word_bg: rgb(46, 106, 66),
             removed_word_bg: rgb(140, 58, 63),
+            selection_bg: rgb(31, 78, 140),
             error_bg: rgb(63, 29, 32),
             error_fg: rgb(248, 81, 73),
         }
@@ -107,7 +175,7 @@ impl Palette {
         v.widgets.hovered.bg_fill = self.border;
         v.widgets.hovered.bg_stroke.color = self.border;
         v.widgets.active.bg_fill = self.accent;
-        v.selection.bg_fill = self.link;
+        v.selection.bg_fill = self.selection_bg;
         // GitHub Primer: 6px rounded controls everywhere.
         for widget in [
             &mut v.widgets.noninteractive,
@@ -145,5 +213,30 @@ impl Palette {
             spacing.menu_margin = Margin::same(8);
             spacing.icon_spacing = 6.0;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn theme_pref_parse_roundtrip_and_resolve() {
+        for pref in [ThemePref::Dark, ThemePref::Light, ThemePref::System] {
+            assert_eq!(ThemePref::parse(pref.as_str()), Some(pref));
+        }
+        assert_eq!(ThemePref::parse(" Dark "), Some(ThemePref::Dark));
+        assert_eq!(ThemePref::parse("sepia"), None);
+        assert!(ThemePref::Dark.resolve_dark(Some(false)));
+        assert!(!ThemePref::Light.resolve_dark(Some(true)));
+        assert!(ThemePref::System.resolve_dark(Some(true)));
+        assert!(!ThemePref::System.resolve_dark(Some(false)));
+        // No platform report: dark, the app default.
+        assert!(ThemePref::System.resolve_dark(None));
+        // `t` toggles to the explicit opposite of what is shown.
+        assert_eq!(ThemePref::System.toggled(Some(true)), ThemePref::Light);
+        assert_eq!(ThemePref::System.toggled(Some(false)), ThemePref::Dark);
+        assert_eq!(ThemePref::Dark.toggled(None), ThemePref::Light);
+        assert_eq!(ThemePref::Light.toggled(None), ThemePref::Dark);
     }
 }
