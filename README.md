@@ -226,14 +226,21 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   finestre strette, niente overflow). Le preferenze
   sono persistenti (mai il testo di ricerca) e un avvio CLI/deep link
   le sovrascrive solo se le specifica esplicitamente.
-- **Lista file** con `+aggiunte/-rimozioni`, filtro per percorso,
+- **Lista file** pulita (niente numeri +/- sulle righe: stanno solo
+  nel tooltip al passaggio del mouse, con aggiunte, rimozioni, totale
+  righe cambiate e righe di contesto invariate mostrate; aggregati
+  anche per cartella, binari segnalati senza conteggi), filtro per percorso,
   campo **Jump to file** (con pulsante di cancellazione), click per
   un singolo file o tutti. A destra nell'intestazione della sidebar,
   un **dropdown di raggruppamento** apre un menu con opzioni in stile
   checkbox (☑ sull'attiva, icona+tooltip ciascuna): **Tree** raggruppa
-  per cartella (icone cartella aperta/chiusa e file, cartelle
-  collassabili, catene di cartelle a figlio unico compattate tipo
-  `src/ui`, aggregati +/- e conteggio file per cartella) e **Flat**
+  per cartella (cartelle gialle piene con tab: chiuse da collassate,
+  aperte con foglio che spunta da espanse; indentazione fissa di
+  20px per livello con guide verticali e gomito verso la riga,
+  colonne allineate chevron/occhio 28px, icona cartella/file 24px,
+  lettera di stato e nome; cartelle collassabili, catene di cartelle
+  a figlio unico compattate tipo `src/ui`, conteggio file per
+  cartella nel tooltip) e **Flat**
   mostra una riga per file con percorso completo. La scelta è
   persistente; entrambe le modalità sono virtualizzate (righe
   appiattite in cache, ricostruite solo quando cambiano diff, filtro,
@@ -259,7 +266,11 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   file nella lista deseleziona la checkbox; selezionarla cancella la
   selezione singola. Nessun duplicato nella sidebar. Ogni file si
   collassa/espande con il suo chevron e con l'occhio Viewed.
-- **Occhio "Viewed"** disegnato in GPU: marca i file visti, li collassa
+- **Occhio "Viewed"** disegnato in GPU: occhio aperto (contorno a
+  mandorla, iride, pupilla con riflesso, colore accent) per i file
+  visti, occhio chiuso (palpebra curva con ciglia e piega, muted)
+  per quelli non visti, in sidebar Tree/Flat e nell'header del file;
+  click per alternare. Marca i file visti, li collassa
   e de-enfatizza, mostra il progresso `n/m files viewed`; l'opzione
   per nasconderli è in Settings → Diff (**Hide viewed files**). Lo stato è persistente (file locale sul desktop,
   `localStorage` sul web).

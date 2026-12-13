@@ -90,6 +90,17 @@ impl FileDiff {
             .count()
     }
 
+    /// Unchanged lines shown as context inside the hunks. (Lines
+    /// outside the hunks are not in the diff, so this is not the
+    /// file's total unchanged count.)
+    pub fn context_lines(&self) -> usize {
+        self.hunks
+            .iter()
+            .flat_map(|h| &h.lines)
+            .filter(|l| l.kind == LineKind::Context)
+            .count()
+    }
+
     pub fn is_markdown(&self) -> bool {
         let p = self.display_path().to_ascii_lowercase();
         p.ends_with(".md") || p.ends_with(".markdown")

@@ -229,6 +229,7 @@ enum SidebarRow {
         file_count: usize,
         adds: usize,
         dels: usize,
+        context: usize,
         all_viewed: bool,
     },
     File {
@@ -1319,6 +1320,9 @@ pub struct DiffViewerApp {
     /// Cached per-file (+adds, -dels), totals and longest line, computed
     /// once per diff instead of scanning every line every frame.
     file_stats: Vec<(usize, usize)>,
+    /// Cached per-file unchanged context lines shown in the hunks
+    /// (for hover tooltips; same refresh pass as `file_stats`).
+    file_context_lines: Vec<usize>,
     total_additions: usize,
     total_deletions: usize,
     max_line_chars: usize,
@@ -1431,6 +1435,7 @@ impl Default for DiffViewerApp {
             flat_total_height: 0.0,
             flat_key: u64::MAX,
             file_stats: Vec::new(),
+            file_context_lines: Vec::new(),
             total_additions: 0,
             total_deletions: 0,
             max_line_chars: 80,
@@ -1766,12 +1771,14 @@ impl DiffViewerApp {
     /// Stats always describe the derived (context/whitespace-applied)
     /// diff on screen.
     fn refresh_display_stats(&mut self) {
-        self.file_stats = self
+        let stats: Vec<(usize, usize, usize)> = self
             .diff
             .files
             .iter()
-            .map(|f| (f.additions(), f.deletions()))
+            .map(|f| (f.additions(), f.deletions(), f.context_lines()))
             .collect();
+        self.file_context_lines = stats.iter().map(|s| s.2).collect();
+        self.file_stats = stats.into_iter().map(|s| (s.0, s.1)).collect();
         self.total_additions = self.file_stats.iter().map(|s| s.0).sum();
         self.total_deletions = self.file_stats.iter().map(|s| s.1).sum();
         self.max_line_chars = self
@@ -5575,6 +5582,7 @@ impl DiffViewerApp {
                         path: self.diff.files[idx].display_path(),
                         adds,
                         dels,
+                        context: self.file_context_lines.get(idx).copied().unwrap_or(0),
                         viewed: self.viewed.get(idx).copied().unwrap_or(false),
                     }
                 })
@@ -5603,39 +5611,52 @@ impl DiffViewerApp {
                             file_count,
                             adds,
                             dels,
+                            context,
                             all_viewed,
                         } => {
-                            let (depth, collapsed, file_count, adds, dels, all_viewed) =
-                                (*depth, *collapsed, *file_count, *adds, *dels, *all_viewed);
+                            let (depth, collapsed, file_count, adds, dels, context, all_viewed) = (
+                                *depth,
+                                *collapsed,
+                                *file_count,
+                                *adds,
+                                *dels,
+                                *context,
+                                *all_viewed,
+                            );
                             let path = path.clone();
                             let name = name.clone();
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.add_space(depth as f32 * 16.0);
+                                tree_indent(ui, depth, &palette);
+                                let lines = lines_tooltip(adds, dels, context);
                                 let toggle_tooltip = if filter_active {
                                     format!(
-                                        "Folder {path} ({file_count} files) \u{2014} folders                                          stay expanded while the Jump to file filter is active"
+                                        "Folder {path} ({file_count} files)\n{lines}\nFolders stay expanded while the Jump to file filter is active"
                                     )
                                 } else if collapsed {
-                                    format!("Expand folder {path} ({file_count} files)")
+                                    format!(
+                                        "Expand folder {path} ({file_count} files)\n{lines}"
+                                    )
                                 } else {
-                                    format!("Collapse folder {path} ({file_count} files)")
+                                    format!(
+                                        "Collapse folder {path} ({file_count} files)\n{lines}"
+                                    )
                                 };
                                 let mut toggle = chevron_button(ui, collapsed, &palette)
                                     .on_hover_text(&toggle_tooltip)
                                     .clicked();
-                                icon_label(
-                                    ui,
-                                    &palette,
-                                    if collapsed {
-                                        Icon::Folder
-                                    } else {
-                                        Icon::FolderOpen
-                                    },
-                                );
-                                let stats = format!("+{adds} -{dels}");
-                                let stats_w = stats.len() as f32 * 7.0 + 8.0;
-                                let name_w = (ui.available_width() - stats_w).max(40.0);
+                                // Proper yellow folder: closed with
+                                // its tab when collapsed, open (paper
+                                // peeking out, slanted front panel)
+                                // when expanded.
+                                folder_icon_label(ui, !collapsed);
+                                // Spacer matching the file rows'
+                                // status-letter column, so folder and
+                                // file names align at the same depth.
+                                ui.allocate_exact_size(Vec2::new(14.0, 28.0), Sense::hover());
+                                // No +/- numbers on the row: they
+                                // live in the hover tooltip only.
+                                let name_w = ui.available_width().max(40.0);
                                 let mut text = RichText::new(&name).strong();
                                 if all_viewed {
                                     text = text.color(palette.muted);
@@ -5659,12 +5680,6 @@ impl DiffViewerApp {
                                     self.collapsed_folders_version =
                                         self.collapsed_folders_version.wrapping_add(1);
                                 }
-                                ui.colored_label(palette.success, format!("+{adds}"))
-                                    .on_hover_text(format!(
-                                        "{file_count} changed file{} in this folder",
-                                        if file_count == 1 { "" } else { "s" }
-                                    ));
-                                ui.colored_label(palette.error_fg, format!("-{dels}"));
                             });
                         }
                         SidebarRow::File { idx, depth } => {
@@ -5683,12 +5698,12 @@ impl DiffViewerApp {
                             };
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
-                                ui.add_space(depth as f32 * 16.0);
+                                tree_indent(ui, depth, &palette);
                                 if eye_button(ui, viewed, &palette)
                                     .on_hover_text(if viewed {
-                                        "Viewed \u{2014} click to mark unviewed"
+                                        "Viewed (open eye) \u{2014} click to mark unviewed"
                                     } else {
-                                        "Mark as viewed"
+                                        "Not viewed (closed eye) \u{2014} click to mark as viewed"
                                     })
                                     .clicked()
                                 {
@@ -5697,26 +5712,36 @@ impl DiffViewerApp {
                                     }
                                     self.persist_viewed();
                                 }
-                                // Status letter + file icon, both in
-                                // the status color (added green,
-                                // modified amber, deleted red).
+                                // File icon in the same 24px column
+                                // as the folder icon, then the status
+                                // letter, both in the status color
+                                // (added green, modified amber,
+                                // deleted red, renamed blue).
+                                let lines = if file.binary {
+                                    "Binary file \u{2014} line counts not available".to_owned()
+                                } else {
+                                    lines_tooltip(
+                                        adds,
+                                        dels,
+                                        self.file_context_lines.get(idx).copied().unwrap_or(0),
+                                    )
+                                };
+                                icon_label_sized(ui, Icon::File, status_color, 24.0);
                                 ui.add_sized(
                                     [14.0, 28.0],
                                     egui::Label::new(
                                         RichText::new(letter).strong().color(status_color),
                                     ),
                                 )
-                                .on_hover_text(format!("{status_word}: {path}"));
-                                icon_label_colored(ui, Icon::File, status_color);
+                                .on_hover_text(format!("{status_word}: {path}\n{lines}"));
                                 let mut text = RichText::new(display_name);
                                 if viewed {
                                     text = text.color(palette.muted).strikethrough();
                                 }
-                                // Reserve room for the +/- stats; long
-                                // names truncate (full path on hover)
-                                // instead of crowding the row.
-                                let stats_w = format!("+{adds} -{dels}").len() as f32 * 7.0 + 8.0;
-                                let name_w = (ui.available_width() - stats_w).max(40.0);
+                                // No +/- numbers on the row (hover
+                                // tooltip only); long names truncate,
+                                // full path on hover.
+                                let name_w = ui.available_width().max(40.0);
                                 if ui
                                     .add_sized(
                                         [name_w, 28.0],
@@ -5729,8 +5754,7 @@ impl DiffViewerApp {
                                         .truncate(),
                                     )
                                     .on_hover_text(format!(
-                                        "{status_word}: {path}\nClick to see only this \
-                                         file\u{2019}s changes"
+                                        "{status_word}: {path}\n{lines}\nClick to see only this file\u{2019}s changes"
                                     ))
                                     .clicked()
                                 {
@@ -5743,13 +5767,6 @@ impl DiffViewerApp {
                                     self.search_current = None;
                                     self.tab = MainTab::Diff;
                                 }
-                                ui.colored_label(palette.success, format!("+{adds}"))
-                                    .on_hover_text(format!(
-                                        "{adds} addition{}, {dels} deletion{}",
-                                        if adds == 1 { "" } else { "s" },
-                                        if dels == 1 { "" } else { "s" }
-                                    ));
-                                ui.colored_label(palette.error_fg, format!("-{dels}"));
                             });
                         }
                     }
@@ -6487,9 +6504,9 @@ impl DiffViewerApp {
                     let viewed = self.viewed.get(idx).copied().unwrap_or(false);
                     if eye_button(ui, viewed, palette)
                         .on_hover_text(if viewed {
-                            "Viewed \u{2014} click to mark unviewed"
+                            "Viewed (open eye) \u{2014} click to mark unviewed"
                         } else {
-                            "Mark this file as viewed"
+                            "Not viewed (closed eye) \u{2014} click to mark this file as viewed"
                         })
                         .clicked()
                     {
@@ -8500,7 +8517,6 @@ enum Icon {
     Tree,
     FlatList,
     File,
-    FolderOpen,
     PanelLeftClose,
     PanelLeftOpen,
     Info,
@@ -8779,23 +8795,6 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 [Pos2::new(r - 4.0, t + 4.0), Pos2::new(r - 2.0, t + 4.0)],
                 st,
             );
-        }
-        Icon::FolderOpen => {
-            painter.line_segment([Pos2::new(l, t + 2.0), Pos2::new(c.x - 1.0, t + 2.0)], st);
-            painter.line_segment(
-                [
-                    Pos2::new(c.x - 1.0, t + 2.0),
-                    Pos2::new(c.x + 1.0, c.y - 2.0),
-                ],
-                st,
-            );
-            painter.line_segment(
-                [Pos2::new(c.x + 1.0, c.y - 2.0), Pos2::new(r, c.y - 2.0)],
-                st,
-            );
-            painter.line_segment([Pos2::new(r, c.y - 2.0), Pos2::new(r - 2.0, b)], st);
-            painter.line_segment([Pos2::new(r - 2.0, b), Pos2::new(l, b)], st);
-            painter.line_segment([Pos2::new(l, b), Pos2::new(l, t + 2.0)], st);
         }
         Icon::PanelLeftClose | Icon::PanelLeftOpen => {
             painter.rect_stroke(
@@ -9368,8 +9367,129 @@ fn icon_label(ui: &mut egui::Ui, palette: &Palette, icon: Icon) {
 }
 
 fn icon_label_colored(ui: &mut egui::Ui, icon: Icon, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(20.0, 28.0), Sense::hover());
+    icon_label_sized(ui, icon, color, 20.0);
+}
+
+/// Standalone icon in a fixed-width column (sidebar file icons use
+/// the same 24px column as the yellow folder icons, so names align).
+fn icon_label_sized(ui: &mut egui::Ui, icon: Icon, color: Color32, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::hover());
     draw_icon(&ui.painter_at(rect), rect, icon, color);
+}
+
+/// Hover text with the line counts (the sidebar rows themselves
+/// stay clean, without +/- numbers): additions, deletions, total
+/// changed, and the unchanged context lines shown in the diff.
+fn lines_tooltip(adds: usize, dels: usize, context: usize) -> String {
+    format!(
+        "+{adds} added \u{b7} -{dels} deleted \u{b7} {} changed lines \u{b7} {context} unchanged context lines shown",
+        adds + dels
+    )
+}
+
+/// Tree indentation: a fixed 20px per depth level, with a faint
+/// vertical guide under each ancestor folder's chevron column and
+/// a short horizontal elbow into this row. Folder chevrons and
+/// file eyes share the same 28px column after the indent, and
+/// folder/file icons share the next 24px column, so every column
+/// (guides, eyes, icons, names) aligns cleanly at each depth.
+fn tree_indent(ui: &mut egui::Ui, depth: usize, palette: &Palette) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(depth as f32 * 20.0, 28.0), Sense::hover());
+    if depth == 0 {
+        return;
+    }
+    let painter = ui.painter_at(rect);
+    let guide = Stroke::new(1.0, palette.border);
+    for level in 0..depth {
+        // Ancestor chevron/eye column center, relative to this
+        // row's left edge (4px item spacing + 14px half-column).
+        let x = rect.min.x + level as f32 * 20.0 + 18.0;
+        painter.line_segment(
+            [
+                Pos2::new(x, rect.min.y - 3.0),
+                Pos2::new(x, rect.max.y + 3.0),
+            ],
+            guide,
+        );
+    }
+    // Elbow from the parent guide into this row's first column.
+    let parent_x = rect.min.x + (depth - 1) as f32 * 20.0 + 18.0;
+    painter.line_segment(
+        [
+            Pos2::new(parent_x, rect.center().y),
+            Pos2::new(rect.max.x + 4.0, rect.center().y),
+        ],
+        guide,
+    );
+}
+
+/// Yellow folder icon for tree rows, in the same 24px column as
+/// file icons: a filled folder with a tab on the back panel.
+/// Closed (collapsed): bright front panel covering the body.
+/// Open (expanded): paper peeking out over a slanted front panel.
+fn folder_icon_label(ui: &mut egui::Ui, open: bool) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(24.0, 28.0), Sense::hover());
+    draw_folder_icon(&ui.painter_at(rect), rect, open);
+}
+
+fn draw_folder_icon(painter: &egui::Painter, rect: Rect, open: bool) {
+    let c = rect.center();
+    let (l, r) = (c.x - 10.0, c.x + 10.0);
+    let (top, bottom) = (c.y - 7.5, c.y + 7.5);
+    let back_fill = Color32::from_rgb(217, 154, 22);
+    let front_fill = Color32::from_rgb(255, 201, 60);
+    let edge = Stroke::new(1.0, Color32::from_rgb(154, 107, 15));
+    // Back panel with the raised tab on the left.
+    let back = vec![
+        Pos2::new(l + 1.0, bottom - 1.0),
+        Pos2::new(l + 1.0, top + 2.0),
+        Pos2::new(l + 8.0, top + 2.0),
+        Pos2::new(l + 11.0, top + 5.0),
+        Pos2::new(r - 1.0, top + 5.0),
+        Pos2::new(r - 1.0, bottom - 1.0),
+    ];
+    painter.add(egui::Shape::Path(egui::epaint::PathShape {
+        points: back,
+        closed: true,
+        fill: back_fill,
+        stroke: edge.into(),
+    }));
+    if open {
+        // Paper sheet peeking out of the open folder.
+        painter.rect(
+            Rect::from_min_max(Pos2::new(l + 4.0, top + 3.5), Pos2::new(r - 4.0, top + 7.0)),
+            1.0,
+            Color32::from_rgb(255, 248, 225),
+            Stroke::new(1.0, Color32::from_rgb(214, 190, 130)),
+            egui::StrokeKind::Inside,
+        );
+        // Slanted front panel, wider at the top.
+        let front = vec![
+            Pos2::new(l, top + 6.5),
+            Pos2::new(r, top + 6.5),
+            Pos2::new(r - 2.5, bottom),
+            Pos2::new(l + 2.5, bottom),
+        ];
+        painter.add(egui::Shape::Path(egui::epaint::PathShape {
+            points: front,
+            closed: true,
+            fill: front_fill,
+            stroke: edge.into(),
+        }));
+    } else {
+        // Closed front panel with a soft highlight near its top.
+        painter.rect(
+            Rect::from_min_max(Pos2::new(l, top + 4.5), Pos2::new(r, bottom)),
+            2.0,
+            front_fill,
+            edge,
+            egui::StrokeKind::Inside,
+        );
+        painter.line_segment(
+            [Pos2::new(l + 2.5, top + 7.0), Pos2::new(r - 2.5, top + 7.0)],
+            Stroke::new(1.4, Color32::from_rgb(255, 224, 130)),
+        );
+    }
 }
 
 /// Icon-only framed button (gear, dialog close, sidebar collapse),
@@ -10041,7 +10161,9 @@ fn panel_branch_headers_ui(
 }
 /// Painter-drawn collapse/expand chevron (down = expanded, right = collapsed).
 fn chevron_button(ui: &mut egui::Ui, collapsed: bool, palette: &Palette) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(24.0, 28.0), Sense::click());
+    // Same 28px column as the eye button, so tree chevrons and
+    // file eyes align in one column at every depth.
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
     let painter = ui.painter_at(rect);
     if response.hovered() {
         painter.rect_filled(rect, 6.0, palette.border);
@@ -10073,13 +10195,13 @@ fn chevron_button(ui: &mut egui::Ui, collapsed: bool, palette: &Palette) -> egui
     response
 }
 
+/// Viewed toggle: a proper open eye when viewed (almond outline,
+/// iris ring, filled pupil with a highlight, accent color) and a
+/// clearly closed eye when not viewed (curved eyelid bowing down
+/// with three lashes and a faint crease above, muted). Clicking
+/// toggles the viewed state.
 fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
-    let color = if viewed {
-        palette.accent
-    } else {
-        palette.muted
-    };
     let painter = ui.painter_at(rect);
     if response.hovered() {
         painter.rect_filled(rect, 6.0, palette.border);
@@ -10093,25 +10215,71 @@ fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Respo
         );
     }
     let center = rect.center();
-    // Eye outline: two arcs approximated with line segments + pupil.
-    let w = 10.0;
-    let h = 6.0;
-    let mut top = Vec::new();
-    let mut bottom = Vec::new();
-    for i in 0..=12 {
-        let t = i as f32 / 12.0;
-        let x = center.x - w + 2.0 * w * t;
-        let bulge = (std::f32::consts::PI * t).sin() * h;
-        top.push(Pos2::new(x, center.y - bulge));
-        bottom.push(Pos2::new(x, center.y + bulge));
-    }
-    for pair in top.windows(2).chain(bottom.windows(2)) {
-        painter.line_segment([pair[0], pair[1]], Stroke::new(1.4, color));
-    }
     if viewed {
-        painter.circle_filled(center, 3.0, color);
+        let color = palette.accent;
+        // Almond outline: upper and lower arcs meeting at the
+        // corners (round caps via small filled circles there).
+        let (w, h) = (10.5, 6.2);
+        let mut top = Vec::new();
+        let mut bottom = Vec::new();
+        for i in 0..=16 {
+            let t = i as f32 / 16.0;
+            let x = center.x - w + 2.0 * w * t;
+            let bulge = (std::f32::consts::PI * t).sin() * h;
+            top.push(Pos2::new(x, center.y - bulge));
+            bottom.push(Pos2::new(x, center.y + bulge));
+        }
+        for pair in top.windows(2).chain(bottom.windows(2)) {
+            painter.line_segment([pair[0], pair[1]], Stroke::new(1.9, color));
+        }
+        for corner in [top[0], top[16]] {
+            painter.circle_filled(corner, 0.95, color);
+        }
+        // Iris ring + pupil + highlight.
+        painter.circle_stroke(center, 3.6, Stroke::new(1.8, color));
+        painter.circle_filled(center, 2.1, color);
+        painter.circle_filled(Pos2::new(center.x - 1.1, center.y - 1.1), 0.8, palette.bg);
     } else {
-        painter.circle_stroke(center, 3.0, Stroke::new(1.4, color));
+        let color = if response.hovered() {
+            palette.text
+        } else {
+            palette.muted
+        };
+        // Faint eyelid crease above the closed eye.
+        let mut crease = Vec::new();
+        for i in 0..=16 {
+            let t = i as f32 / 16.0;
+            let x = center.x - 8.0 + 16.0 * t;
+            let y = center.y - 5.5 + (std::f32::consts::PI * t).sin() * 2.0;
+            crease.push(Pos2::new(x, y));
+        }
+        let crease_color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 130);
+        for pair in crease.windows(2) {
+            painter.line_segment([pair[0], pair[1]], Stroke::new(1.2, crease_color));
+        }
+        // Closed eyelid: one smooth curve bowing downward.
+        let mut lid = Vec::new();
+        for i in 0..=16 {
+            let t = i as f32 / 16.0;
+            let x = center.x - 10.0 + 20.0 * t;
+            let y = center.y - 2.0 + (std::f32::consts::PI * t).sin() * 5.5;
+            lid.push(Pos2::new(x, y));
+        }
+        for pair in lid.windows(2) {
+            painter.line_segment([pair[0], pair[1]], Stroke::new(2.0, color));
+        }
+        for end in [lid[0], lid[16]] {
+            painter.circle_filled(end, 1.0, color);
+        }
+        // Three lashes hanging from the lid.
+        for (t, dx) in [(0.25f32, -2.0f32), (0.5, 0.0), (0.75, 2.0)] {
+            let x = center.x - 10.0 + 20.0 * t;
+            let y = center.y - 2.0 + (std::f32::consts::PI * t).sin() * 5.5;
+            let start = Pos2::new(x, y);
+            let end = Pos2::new(x + dx, y + 3.4);
+            painter.line_segment([start, end], Stroke::new(1.8, color));
+            painter.circle_filled(end, 0.9, color);
+        }
     }
     response
 }
@@ -11626,6 +11794,7 @@ struct SidebarEntry<'a> {
     path: &'a str,
     adds: usize,
     dels: usize,
+    context: usize,
     viewed: bool,
 }
 
@@ -11662,6 +11831,7 @@ fn build_sidebar_rows(
         file_count: usize,
         adds: usize,
         dels: usize,
+        context: usize,
         all_viewed: bool,
     }
     enum Child {
@@ -11675,6 +11845,7 @@ fn build_sidebar_rows(
         file_count: 0,
         adds: 0,
         dels: 0,
+        context: 0,
         all_viewed: true,
     }];
     let mut folder_node: HashMap<String, usize> = HashMap::new();
@@ -11703,6 +11874,7 @@ fn build_sidebar_rows(
                         file_count: 0,
                         adds: 0,
                         dels: 0,
+                        context: 0,
                         all_viewed: true,
                     });
                     folder_node.insert(path.clone(), idx);
@@ -11715,6 +11887,7 @@ fn build_sidebar_rows(
             node.file_count += 1;
             node.adds += entry.adds;
             node.dels += entry.dels;
+            node.context += entry.context;
             node.all_viewed &= entry.viewed;
         }
         nodes[parent].children.push(Child::File(entry.idx));
@@ -11756,6 +11929,7 @@ fn build_sidebar_rows(
                         file_count: node.file_count,
                         adds: node.adds,
                         dels: node.dels,
+                        context: node.context,
                         all_viewed: node.all_viewed,
                     });
                     if !is_collapsed {
@@ -12816,6 +12990,7 @@ mod tests {
                 path: "README.md",
                 adds: 1,
                 dels: 0,
+                context: 10,
                 viewed: true,
             },
             SidebarEntry {
@@ -12823,6 +12998,7 @@ mod tests {
                 path: "src/main.rs",
                 adds: 2,
                 dels: 1,
+                context: 20,
                 viewed: false,
             },
             SidebarEntry {
@@ -12830,6 +13006,7 @@ mod tests {
                 path: "src/ui/app.rs",
                 adds: 3,
                 dels: 0,
+                context: 30,
                 viewed: true,
             },
             SidebarEntry {
@@ -12837,6 +13014,7 @@ mod tests {
                 path: "src/ui/theme.rs",
                 adds: 0,
                 dels: 4,
+                context: 40,
                 viewed: true,
             },
             SidebarEntry {
@@ -12844,6 +13022,7 @@ mod tests {
                 path: "assets/logo.png",
                 adds: 0,
                 dels: 0,
+                context: 0,
                 viewed: false,
             },
         ];
@@ -12865,9 +13044,10 @@ mod tests {
                     file_count,
                     adds,
                     dels,
+                    context,
                     ..
                 } => {
-                    format!("F{depth}:{name}({file_count},+{adds},-{dels})")
+                    format!("F{depth}:{name}({file_count},+{adds},-{dels},ctx{context})")
                 }
                 SidebarRow::File { idx, depth } => format!("{depth}:file{idx}"),
             })
@@ -12876,12 +13056,12 @@ mod tests {
             summary,
             vec![
                 "0:file0",
-                "F0:src(3,+5,-5)",
+                "F0:src(3,+5,-5,ctx90)",
                 "1:file1",
-                "F1:ui(2,+3,-4)",
+                "F1:ui(2,+3,-4,ctx70)",
                 "2:file2",
                 "2:file3",
-                "F0:assets(1,+0,-0)",
+                "F0:assets(1,+0,-0,ctx0)",
                 "1:file4",
             ]
         );
@@ -12916,6 +13096,7 @@ mod tests {
             path: "src/ui/app.rs",
             adds: 3,
             dels: 0,
+            context: 30,
             viewed: false,
         }];
         let rows = build_sidebar_rows(&filtered, SidebarGrouping::Tree, &HashSet::new(), true);
@@ -12938,11 +13119,24 @@ mod tests {
                 path,
                 adds: 1,
                 dels: 1,
+                context: 2,
                 viewed: false,
             })
             .collect();
         let rows = build_sidebar_rows(&many, SidebarGrouping::Tree, &HashSet::new(), false);
         assert_eq!(rows.len(), 10_100);
+    }
+
+    #[test]
+    fn lines_tooltip_counts_changed_and_context() {
+        assert_eq!(
+            lines_tooltip(12, 3, 40),
+            "+12 added \u{b7} -3 deleted \u{b7} 15 changed lines \u{b7} 40 unchanged context lines shown"
+        );
+        assert_eq!(
+            lines_tooltip(0, 0, 0),
+            "+0 added \u{b7} -0 deleted \u{b7} 0 changed lines \u{b7} 0 unchanged context lines shown"
+        );
     }
 
     #[test]
