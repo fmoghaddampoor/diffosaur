@@ -1244,8 +1244,8 @@ pub struct DiffViewerApp {
     ignore_whitespace: bool,
     context_lines: u32,
     search_query: String,
-    /// Index into the *scoped* match list (all files when the
-    /// All files is on in the Options menu, the shown file otherwise).
+    /// Index into the *scoped* match list (all files in
+    /// "Show all files diff" mode, the shown file otherwise).
     search_current: Option<usize>,
     search_scroll_pending: bool,
     /// (file, hunk, line) the diff should scroll to for the current
@@ -3205,9 +3205,10 @@ impl DiffViewerApp {
         self.status = "Fetching from GitHub…".to_owned();
     }
 
-    /// Toggle All files mode (the checkable "All files" item in
-    /// the Files panel Options menu — its only control): on shows
-    /// every file together in one diff, off enters single-file
+    /// Set the file diff mode (Options > File diff mode submenu —
+    /// its only control): "Show all files diff" shows
+    /// every file together in one diff, "Show single file diff"
+    /// enters single-file
     /// mode on the file last navigated to, else the first visible
     /// file. Search stays enabled in both modes; only its scope
     /// changes (all files vs the shown file).
@@ -4591,8 +4592,8 @@ impl DiffViewerApp {
             self.run_current_compare(&ctx);
         }
         // Diff bar (GitHub "Files changed" style): sample/patch
-        // chip when relevant, summary and search. (All files lives
-        // only in the Files panel Options menu, not duplicated
+        // chip when relevant, summary and search. (File diff mode
+        // lives only in Options > File diff mode, not duplicated
         // here. No Load sample control: the sample is only the
         // internal first-launch diff.) View mode, whitespace and context
         // live in Settings (gear / Ctrl+,), not duplicated here;
@@ -4653,7 +4654,7 @@ impl DiffViewerApp {
                 )
                 .on_hover_text(format!(
                     "Find text in the diff ({}); Enter jumps to the next match. With \
-                     All files on (Files panel Options menu) it searches every file, otherwise the shown file",
+                     \"Show all files diff\" (Options > File diff mode) it searches every file, otherwise the shown file",
                     self.shortcuts.chip_label(ShortcutAction::Find)
                 ));
             if response.changed() {
@@ -5445,8 +5446,9 @@ impl DiffViewerApp {
         // under the heading. The Options button is the general
         // dropdown field (text left, chevron segment right); it
         // opens a menu whose "File view" item has a submenu
-        // arrow to Tree / Flat, plus the checkable "All files"
-        // item (its only control; none in the diff bar).
+        // arrow to Tree / Flat, plus a "File diff mode" submenu
+        // (Show all files diff / Show single file diff; its only
+        // control, none in the diff bar).
         egui::Frame::new()
             .fill(palette.panel_bg)
             .stroke(Stroke::new(1.0, palette.border))
@@ -5469,8 +5471,9 @@ impl DiffViewerApp {
                         // height. Its tooltip names the current
                         // modes, and the menu is "File view" with a
                         // submenu arrow opening Tree / Flat (active
-                        // checkmarked/highlighted) plus the
-                        // checkable "All files" item below it.
+                        // checkmarked/highlighted) plus "File diff
+                        // mode" opening Show all files diff /
+                        // Show single file diff below it.
                         if icon_only_button(ui, &palette, Icon::PanelLeftClose, false)
                             .on_hover_text(
                                 "Collapse the file list (drag its right edge to resize it)",
@@ -5482,10 +5485,14 @@ impl DiffViewerApp {
                         }
                         let options = dropdown_field(ui, &palette, 112.0, 28.0, "Options", None)
                             .on_hover_text(format!(
-                                "File options \u{2014} File view: {}; All files: {}. \
-                                 Choose Tree or Flat, or toggle All files",
+                                "File options \u{2014} File view: {}; File diff mode: {}. \
+                                 Choose Tree or Flat, or show all files / a single file",
                                 self.sidebar_grouping.label(),
-                                if self.selected.is_none() { "on" } else { "off" }
+                                if self.selected.is_none() {
+                                    "Show all files diff"
+                                } else {
+                                    "Show single file diff"
+                                }
                             ));
                         let mut grouping_changed = false;
                         // Left edge exactly under the Options
@@ -5528,37 +5535,65 @@ impl DiffViewerApp {
                                 });
                                 grouping_changed = submenu.inner.unwrap_or(false);
                                 ui.separator();
-                                // All files: checkable, text-only,
-                                // checkmark + highlight when active.
-                                // This is its only control (removed
-                                // from the diff bar, no duplicate);
-                                // clicking a sidebar file turns it
-                                // off, turning it on clears the
-                                // single-file selection. Search stays
-                                // enabled either way.
+                                // File diff mode: one submenu with
+                                // the two modes, text-only, active
+                                // checkmarked + highlighted. This is
+                                // its only control (none in the diff
+                                // bar, no duplicate); clicking a
+                                // sidebar file switches to single
+                                // file. Search stays enabled either
+                                // way; only its scope changes.
                                 let all_files = self.selected.is_none();
                                 let has_files = !self.diff.files.is_empty();
-                                let item = ui
+                                let chosen = ui
                                     .add_enabled_ui(has_files, |ui| {
-                                        dropdown_item(
-                                            ui,
-                                            &palette,
-                                            "All files",
-                                            all_files,
-                                            Some(all_files),
-                                        )
+                                        let submenu = ui.menu_button("File diff mode", |ui| {
+                                            ui.set_min_width(196.0);
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            let mut chosen = None;
+                                            for (label, mode_all, tip) in [
+                                                (
+                                                    "Show all files diff",
+                                                    true,
+                                                    "Show every file together in one diff; \
+                                                     search covers all files",
+                                                ),
+                                                (
+                                                    "Show single file diff",
+                                                    false,
+                                                    "Show a single file (click a file in the \
+                                                     list to choose it); search covers that file",
+                                                ),
+                                            ] {
+                                                let active = all_files == mode_all;
+                                                if dropdown_item(
+                                                    ui,
+                                                    &palette,
+                                                    label,
+                                                    active,
+                                                    Some(active),
+                                                )
+                                                .on_hover_text(tip)
+                                                .clicked()
+                                                {
+                                                    chosen = Some(mode_all);
+                                                    ui.close();
+                                                }
+                                            }
+                                            chosen
+                                        });
+                                        submenu.response.clone().on_hover_text(if has_files {
+                                            "File diff mode: show all files together, or a single file"
+                                        } else {
+                                            "File diff mode is unavailable \u{2014} this diff has no files"
+                                        });
+                                        submenu
                                     })
                                     .inner
-                                    .on_hover_text(if has_files {
-                                        "All files: show every file together in one diff; \
-                                         search covers all files. Off: show a single file \
-                                         (click a file in the list); search covers that file"
-                                    } else {
-                                        "All files is unavailable \u{2014} this diff has no files"
-                                    });
-                                if item.clicked() {
-                                    self.set_all_files(!all_files);
-                                    ui.close();
+                                    .inner
+                                    .flatten();
+                                if let Some(mode_all) = chosen {
+                                    self.set_all_files(mode_all);
                                 }
                             });
                         if grouping_changed {
@@ -5608,8 +5643,8 @@ impl DiffViewerApp {
         // as a 10-file one. Rows are cached and rebuilt only when
         // the diff / filter / hide-viewed / viewed / grouping /
         // collapsed folders change. Clicking a file switches to
-        // single-file mode, turning All files off in the Options
-        // menu above.
+        // single-file mode ("Show single file diff" in the
+        // Options > File diff mode submenu above).
         let indices = self.visible_indices();
         if indices.is_empty() {
             ui.horizontal_wrapped(|ui| {

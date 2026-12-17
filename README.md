@@ -280,7 +280,7 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   hide-viewed, viewed, raggruppamento o cartelle collassate: 10.000
   file restano fluidi) e rispettano filtro Jump to file (le cartelle
   si espandono per mostrare i match, quelle vuote spariscono),
-  hide-viewed, occhio Viewed, selezione e All files (nel menu Options).
+  hide-viewed, occhio Viewed, selezione e File diff mode (Options > File diff mode).
   In entrambe le modalità lettera e icona file hanno il **colore di
   stato**: aggiunto verde, modificato ambra/giallo, cancellato rosso,
   rinominato blu (stessi colori nell'header del file nel diff).
@@ -293,12 +293,14 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   Hunk 2/5", compatta su finestre strette) è mostrata una sola volta:
   il progresso Viewed sta solo nella sidebar (o, a sidebar collassata,
   come conteggio nella striscia), la posizione solo sopra i pannelli.
-- **Selezione file**: la voce spuntabile **All files** nel menu
-  **Options** del pannello Files (sotto File view Tree/Flat, con spunta
-  ed evidenziazione quando attiva) sceglie la modalità: attiva mostra
-  tutti i file insieme nello stesso diff, disattiva un solo file.
-  Cliccare un file nella lista la disattiva; attivarla cancella la
-  selezione singola. Nessun duplicato nella barra del diff. Ogni file si
+- **Selezione file**: nel menu **Options** del pannello Files, sotto
+  File view Tree/Flat, un unico sottomenu **File diff mode** con due
+  voci solo testo — **Show all files diff** e **Show single file
+  diff** (attiva con spunta ed evidenziazione) — sceglie la modalità:
+  tutti i file insieme nello stesso diff, oppure un solo file.
+  Cliccare un file nella lista passa a Show single file diff; Show
+  all files diff cancella la selezione singola. Nessun duplicato
+  nella barra del diff. Ogni file si
   collassa/espande con il suo chevron e con l'occhio Viewed.
 - **Occhio "Viewed"** disegnato in GPU: occhio aperto (contorno a
   mandorla, iride, pupilla con riflesso, colore accent) per i file
@@ -320,7 +322,7 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   side-by-side mostrano hash genitore/commit al loro interno, lo Swap
   non è mostrato, e il pulsante **All changes** (icona freccia indietro
   + tooltip, sopra i pannelli e nella tab Commits) torna al confronto
-  completo tra branch. Prev/Next per hunk, All files (menu Options) e
+  completo tra branch. Prev/Next per hunk, File diff mode (Options > File diff mode) e
   ricerca funzionano come nel confronto completo.
 - **Immagini** PNG/JPEG/GIF/WebP/BMP cambiate: before/after
   side-by-side, slider, toggle; gestite aggiunte/cancellazioni.
@@ -386,9 +388,10 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
   patch (può solo ridursi).
 - **Ricerca nel diff**: conteggio match, highlight, Prev/Next match
   con salto al match. Ctrl+F mette a fuoco la ricerca in entrambe le
-  modalità: con **All files** attiva cerca in tutti i file
-  mostrati (highlight e salto attraversano i file, restando in All
-  files), disattiva cerca solo nel file mostrato.
+  modalità: con **Show all files diff** cerca in tutti i file
+  mostrati (highlight e salto attraversano i file, restando in
+  quella modalità), con **Show single file diff** cerca solo nel
+  file mostrato.
 - **Diff enormi / performance**: lista righe di testo virtualizzata
   (`show_viewport` + offset in cache + ricerca binaria del viewport) e
   lista file virtualizzata (`show_rows`): vengono disegnate solo le
