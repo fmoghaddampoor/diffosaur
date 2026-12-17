@@ -1,4 +1,4 @@
-//! GitHub Primer-like light/dark palettes (canvas/subtle/border/fg/
+//! Diffosaur cute light/dark palettes (soft green accent, rounder corners) (canvas/subtle/border/fg/
 //! muted/accent/success/danger and diff add/delete colors).
 
 use eframe::egui::{Color32, Context, Margin, Vec2, Visuals};
@@ -97,29 +97,29 @@ impl Palette {
     pub fn light() -> Self {
         Self {
             dark: false,
-            bg: rgb(255, 255, 255),
-            panel_bg: rgb(246, 248, 250),
-            border: rgb(208, 215, 222),
+            bg: rgb(247, 250, 247),
+            panel_bg: rgb(255, 255, 255),
+            border: rgb(216, 228, 218),
             text: rgb(31, 35, 40),
             muted: rgb(101, 109, 118),
             added_bg: rgb(218, 251, 225),
             added_gutter: rgb(172, 238, 187),
             removed_bg: rgb(255, 235, 233),
             removed_gutter: rgb(255, 206, 203),
-            hunk_bg: rgb(221, 244, 255),
-            hunk_fg: rgb(5, 80, 174),
+            hunk_bg: rgb(230, 246, 235),
+            hunk_fg: rgb(20, 110, 55),
             gutter_fg: rgb(101, 109, 118),
             code_bg: rgb(239, 241, 243),
             code_fg: rgb(31, 35, 40),
-            link: rgb(9, 105, 218),
-            accent: rgb(9, 105, 218),
-            primary_bg: rgb(9, 105, 218),
-            primary_hover_bg: rgb(8, 88, 184),
+            link: rgb(31, 136, 61),
+            accent: rgb(31, 136, 61),
+            primary_bg: rgb(31, 136, 61),
+            primary_hover_bg: rgb(26, 117, 52),
             success: rgb(26, 127, 55),
             warning: rgb(154, 103, 0),
             added_word_bg: rgb(172, 238, 187),
             removed_word_bg: rgb(255, 206, 203),
-            selection_bg: rgb(182, 227, 255),
+            selection_bg: rgb(190, 235, 203),
             error_bg: rgb(255, 235, 233),
             error_fg: rgb(209, 36, 47),
         }
@@ -130,27 +130,27 @@ impl Palette {
             dark: true,
             bg: rgb(13, 17, 23),
             panel_bg: rgb(22, 27, 34),
-            border: rgb(48, 54, 61),
+            border: rgb(42, 50, 46),
             text: rgb(230, 237, 243),
             muted: rgb(132, 141, 151),
             added_bg: rgb(26, 58, 43),
             added_gutter: rgb(23, 69, 43),
             removed_bg: rgb(84, 35, 40),
             removed_gutter: rgb(93, 35, 40),
-            hunk_bg: rgb(18, 35, 55),
-            hunk_fg: rgb(121, 192, 255),
+            hunk_bg: rgb(24, 43, 32),
+            hunk_fg: rgb(126, 231, 162),
             gutter_fg: rgb(132, 141, 151),
             code_bg: rgb(52, 58, 66),
             code_fg: rgb(230, 237, 243),
-            link: rgb(47, 129, 247),
-            accent: rgb(47, 129, 247),
-            primary_bg: rgb(31, 111, 235),
-            primary_hover_bg: rgb(17, 88, 199),
+            link: rgb(86, 211, 117),
+            accent: rgb(63, 185, 80),
+            primary_bg: rgb(35, 134, 54),
+            primary_hover_bg: rgb(46, 160, 67),
             success: rgb(63, 185, 80),
             warning: rgb(210, 153, 34),
             added_word_bg: rgb(46, 106, 66),
             removed_word_bg: rgb(140, 58, 63),
-            selection_bg: rgb(31, 78, 140),
+            selection_bg: rgb(35, 94, 52),
             error_bg: rgb(63, 29, 32),
             error_fg: rgb(248, 81, 73),
         }
@@ -176,7 +176,7 @@ impl Palette {
         v.widgets.hovered.bg_stroke.color = self.border;
         v.widgets.active.bg_fill = self.accent;
         v.selection.bg_fill = self.selection_bg;
-        // GitHub Primer: 6px rounded controls everywhere.
+        // Cute Diffosaur: soft 10px rounded controls everywhere.
         for widget in [
             &mut v.widgets.noninteractive,
             &mut v.widgets.inactive,
@@ -184,10 +184,10 @@ impl Palette {
             &mut v.widgets.active,
             &mut v.widgets.open,
         ] {
-            widget.corner_radius = eframe::egui::CornerRadius::same(6);
+            widget.corner_radius = eframe::egui::CornerRadius::same(10);
         }
-        v.window_corner_radius = eframe::egui::CornerRadius::same(6);
-        v.menu_corner_radius = eframe::egui::CornerRadius::same(6);
+        v.window_corner_radius = eframe::egui::CornerRadius::same(10);
+        v.menu_corner_radius = eframe::egui::CornerRadius::same(10);
         v
     }
 }
@@ -206,12 +206,12 @@ impl Palette {
         ctx.set_visuals(self.visuals());
         ctx.all_styles_mut(|style| {
             let spacing = &mut style.spacing;
-            spacing.item_spacing = Vec2::new(8.0, 6.0);
-            spacing.button_padding = Vec2::new(10.0, 5.0);
-            spacing.interact_size = Vec2::new(40.0, 28.0);
-            spacing.window_margin = Margin::same(10);
-            spacing.menu_margin = Margin::same(8);
-            spacing.icon_spacing = 6.0;
+            spacing.item_spacing = Vec2::new(10.0, 8.0);
+            spacing.button_padding = Vec2::new(14.0, 7.0);
+            spacing.interact_size = Vec2::new(44.0, 32.0);
+            spacing.window_margin = Margin::same(14);
+            spacing.menu_margin = Margin::same(10);
+            spacing.icon_spacing = 8.0;
         });
     }
 }

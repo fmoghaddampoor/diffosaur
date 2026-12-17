@@ -158,21 +158,24 @@ variabile d'ambiente `DIFFOSAUR_TOKEN`.
 
 ## Funzioni principali
 
-- **Stile GitHub (Primer)**: palette chiara/scura con colori canvas,
-  bordo, accento blu, verde/rosso diff e highlight di parola più forte;
-  pulsanti arrotondati 6px, header file su barra subtle con chevron di
+- **Stile cute Diffosaur**: palette chiara/scura morbida con accento
+  verde Diffosaur (niente blu GitHub), bordi delicati, verde/rosso diff
+  e highlight di parola più forte; angoli arrotondati 10px, più spazio
+  bianco, icone più grandi e morbide, logo dinosauro sorridente,
+  file selezionato a pillola, barra di progresso viewed morbida e
+  stati vuoti con il dinosauro, header file su barra subtle con chevron di
   collasso, statistiche +/-, occhio Viewed e menu "..." (copia path,
   apri in VS Code/Web IDE, whole file, mark viewed). È un viewer: niente
   funzioni social GitHub (approve/review/merge).
-- **Barra superiore organizzata** come GitHub "Files changed": titolo,
-  tab Diff/Commits a sinistra; **dropdown provider** (Local/GitHub/
+- **Una sola barra superiore**: logo dinosauro, titolo, tab
+  Diff/Commits, campi repo/branch del provider scelto, **Compare**
+  primario, ricerca nel diff, **dropdown provider** (Local/GitHub/
   GitLab/Azure DevOps: icona+nome nel campo chiuso, chevron in
   segmento a destra, opzioni solo testo con spunta sull'attivo e
-  tooltip) e pulsante
-  ingranaggio che apre direttamente **Settings** allineati a destra
-  (Ctrl+, apre Settings); sotto, i campi del provider scelto con
-  **Compare** primario, poi la barra diff con chip Sample/Patch quando
-  rilevante, riepilogo "N changed files with +X additions and
+  tooltip) e ingranaggio **Settings** (Ctrl+, apre Settings); va a
+  capo su una seconda riga solo quando la finestra è stretta, senza
+  controlli duplicati. Sotto, una riga sottile di riepilogo con chip
+  Sample/Patch quando rilevante, "N changed files with +X additions and
   -Y deletions", ricerca nel diff (con
   pulsante di cancellazione e Prev/Next match disabilitati senza
   match). Nessun pulsante Load sample: il diff di esempio è solo quello interno mostrato al primo avvio. Tema, vista, whitespace e contesto stanno

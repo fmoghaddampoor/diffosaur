@@ -3976,7 +3976,7 @@ impl DiffViewerApp {
             ui.add(
                 egui::TextEdit::singleline(value)
                     .id(egui::Id::unique(id_salt))
-                    .desired_width(150.0)
+                    .desired_width(130.0)
                     .hint_text(hint),
             )
             .on_hover_text(tooltip)
@@ -4175,21 +4175,26 @@ impl DiffViewerApp {
 
     fn toolbar_ui(&mut self, ui: &mut egui::Ui) {
         let palette = self.palette();
-        // GitHub-like grouping, row 1: app title and Diff/Commits tabs
-        // on the left (Prev/Next file live above the diff panels:
-        // Prev at the far left, Next at the far right); provider
-        // dropdown and the gear (Settings) button right-aligned. The
-        // provider lives in ONE dropdown (no separate provider button
-        // row) and the theme lives in Settings, so the top stays tight.
-        // Every control in this row is 28px tall (tabs, provider
-        // dropdown, gear) on one baseline, 8px apart, inside the
-        // toolbar's 12px side margins — the same margins the
-        // sidebar header strip and the central header strip use,
-        // so the whole top/sidebar/diff frame aligns. The title is
-        // sized to the row instead of the default heading size.
+        // Cute simplified UI: ONE top bar (dinosaur logo, title,
+        // Diff/Commits tabs, provider repo/branch fields, Compare,
+        // search, provider dropdown, Settings gear) that wraps to a
+        // second row only when the window is narrow; no duplicate
+        // controls. Below it, one slim summary line. Prev/Next live
+        // above the diff panels; branch names inside the panels.
+        let ctx = ui.ctx().clone();
+        let compare_missing = self.compare_missing();
+        let compare_tooltip = match &compare_missing {
+            Some(reason) => format!("Compare is unavailable \u{2014} {reason}"),
+            None => format!(
+                "Compare the {} base and head branches (Enter in a field, or {})",
+                self.mode.label(),
+                self.shortcuts.chip_label(ShortcutAction::Compare)
+            ),
+        };
+        let mut enter_compare = false;
         ui.horizontal_wrapped(|ui| {
+            dinosaur_logo(ui, &palette, 34.0);
             ui.label(RichText::new("Diffosaur").size(20.0).strong());
-            ui.separator();
             if icon_button(ui, &palette, Icon::Diff, "Diff", self.tab == MainTab::Diff)
                 .on_hover_text("Show the file changes")
                 .clicked()
@@ -4223,33 +4228,6 @@ impl DiffViewerApp {
             // Visual order: [icon Provider | chevron] | [gear]. The gear
             // opens Settings directly (a one-item menu was an extra
             // click for the same action).
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if icon_only_button(ui, &palette, Icon::Gear, self.settings_open)
-                    .on_hover_text(format!(
-                        "Settings: appearance, diff, shortcuts ({})",
-                        self.shortcuts.chip_label(ShortcutAction::OpenSettings)
-                    ))
-                    .clicked()
-                {
-                    self.settings_open = true;
-                }
-                // No separator between provider and gear: they are
-                // one right-aligned group with the same 8px gap as
-                // the Diff/Commits tabs on the left.
-                dropdown(
-                    ui,
-                    &palette,
-                    DropdownConfig::new(184.0)
-                        .height(28.0)
-                        .leading_icon(self.mode.icon())
-                        .checkmark(true),
-                    self.mode.label(),
-                    "Provider: where the branches come from (Local, GitHub, GitLab, Azure DevOps)",
-                    &SourceMode::ALL.map(|mode| (mode, mode.label(), mode.tooltip())),
-                    &mut self.mode,
-                );
-            });
-        });
         // Source inputs. One grouping per provider: identity fields
         // first, then base [swap] head, then the primary Compare
         // button, then the optional session-only token / fetch toggle.
@@ -4257,26 +4235,14 @@ impl DiffViewerApp {
         // Enter in any field compares; Compare is accent-primary and
         // disabled with the reason while inputs are incomplete.
         // Inputs are remembered across launches (never tokens).
-        let ctx = ui.ctx().clone();
-        let compare_missing = self.compare_missing();
-        let compare_tooltip = match &compare_missing {
-            Some(reason) => format!("Compare is unavailable \u{2014} {reason}"),
-            None => format!(
-                "Compare the {} base and head branches (Enter in a field, or {})",
-                self.mode.label(),
-                self.shortcuts.chip_label(ShortcutAction::Compare)
-            ),
-        };
-        let mut enter_compare = false;
         match self.mode {
             SourceMode::Local => {
-                ui.horizontal_wrapped(|ui| {
                     let repo = text_field(
                         ui,
                         &palette,
                         Icon::Folder,
                         &mut self.repo_path,
-                        220.0,
+                        170.0,
                         "/path/to/repo",
                         "Path to the local git repository (desktop only; in the browser use \
                          GitHub/GitLab/Azure, or drag & drop a .patch file). Refs can be local \
@@ -4320,16 +4286,14 @@ impl DiffViewerApp {
                     } else {
                         "Run git fetch before comparing, so remote-tracking branches are up to date"
                     });
-                });
             }
             SourceMode::GitHub => {
-                ui.horizontal_wrapped(|ui| {
                     let repo = text_field(
                         ui,
                         &palette,
                         Icon::Globe,
                         &mut self.gh_owner_repo,
-                        200.0,
+                        160.0,
                         "owner/repo",
                         "GitHub repository as owner/repo",
                         "gh_owner_repo",
@@ -4341,7 +4305,7 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Branch,
                         &mut self.gh_base,
-                        150.0,
+                        130.0,
                         "base branch",
                         "Base branch on GitHub (the \u{201c}before\u{201d} side)",
                         "gh_base",
@@ -4363,7 +4327,7 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Branch,
                         &mut self.gh_head,
-                        150.0,
+                        130.0,
                         "head branch",
                         "Head branch on GitHub (the \u{201c}after\u{201d} side)",
                         "gh_head",
@@ -4387,7 +4351,7 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Key,
                         &mut self.gh_token,
-                        180.0,
+                        150.0,
                         "session only, never saved",
                         "Optional GitHub token for private repos / higher rate limits. \
                          Session only, never saved.",
@@ -4395,16 +4359,14 @@ impl DiffViewerApp {
                         true,
                     );
                     enter_compare |= enter_pressed(ui, &secret);
-                });
             }
             SourceMode::GitLab => {
-                ui.horizontal_wrapped(|ui| {
                     let instance = text_field(
                         ui,
                         &palette,
                         Icon::Globe,
                         &mut self.gl_instance,
-                        200.0,
+                        160.0,
                         "https://gitlab.com",
                         "GitLab instance URL (change for self-hosted GitLab)",
                         "gl_instance",
@@ -4416,21 +4378,19 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Files,
                         &mut self.gl_project,
-                        200.0,
+                        160.0,
                         "group/project",
                         "GitLab project path, e.g. group/project",
                         "gl_project",
                         false,
                     );
                     enter_compare |= enter_pressed(ui, &project);
-                });
-                ui.horizontal_wrapped(|ui| {
                     let base = text_field(
                         ui,
                         &palette,
                         Icon::Branch,
                         &mut self.gl_base,
-                        150.0,
+                        130.0,
                         "base branch",
                         "Base branch on GitLab (the \u{201c}before\u{201d} side)",
                         "gl_base",
@@ -4452,7 +4412,7 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Branch,
                         &mut self.gl_head,
-                        150.0,
+                        130.0,
                         "head branch",
                         "Head branch on GitLab (the \u{201c}after\u{201d} side)",
                         "gl_head",
@@ -4476,17 +4436,15 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Key,
                         &mut self.gl_token,
-                        180.0,
+                        150.0,
                         "session only, never saved",
                         "Optional GitLab token for private projects. Session only, never saved.",
                         "gl_secret",
                         true,
                     );
                     enter_compare |= enter_pressed(ui, &secret);
-                });
             }
             SourceMode::Azure => {
-                ui.horizontal_wrapped(|ui| {
                     let org = text_field(
                         ui,
                         &palette,
@@ -4523,14 +4481,12 @@ impl DiffViewerApp {
                         false,
                     );
                     enter_compare |= enter_pressed(ui, &repo);
-                });
-                ui.horizontal_wrapped(|ui| {
                     let base = text_field(
                         ui,
                         &palette,
                         Icon::Branch,
                         &mut self.az_base,
-                        150.0,
+                        130.0,
                         "base branch",
                         "Base branch in Azure DevOps (the \u{201c}before\u{201d} side)",
                         "az_base",
@@ -4552,7 +4508,7 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Branch,
                         &mut self.az_head,
-                        150.0,
+                        130.0,
                         "head branch",
                         "Head branch in Azure DevOps (the \u{201c}after\u{201d} side)",
                         "az_head",
@@ -4576,77 +4532,22 @@ impl DiffViewerApp {
                         &palette,
                         Icon::Key,
                         &mut self.az_pat,
-                        180.0,
+                        150.0,
                         "session only, never saved",
                         "Optional Azure DevOps personal access token. Session only, never saved.",
                         "az_secret",
                         true,
                     );
                     enter_compare |= enter_pressed(ui, &secret);
-                });
             }
         }
-        if enter_compare {
-            // Enter in a provider field compares; run_* validation
-            // reports exactly what is missing when incomplete.
-            self.run_current_compare(&ctx);
-        }
-        // Diff bar (GitHub "Files changed" style): sample/patch
-        // chip when relevant, summary and search. (File diff mode
-        // lives only in Options > File diff mode, not duplicated
-        // here. No Load sample control: the sample is only the
-        // internal first-launch diff.) View mode, whitespace and context
-        // live in Settings (gear / Ctrl+,), not duplicated here;
-        // u/s still switch the view.
-        ui.horizontal_wrapped(|ui| {
-            match self.origin {
-                DiffOrigin::Sample => {
-                    icon_label(ui, &palette, Icon::Sample);
-                    ui.strong("Sample").on_hover_text(
-                        "Built-in sample diff \u{2014} pick a provider above and Compare, \
-                         or drag & drop a .patch file",
-                    );
-                    ui.separator();
-                }
-                DiffOrigin::Patch => {
-                    icon_label(ui, &palette, Icon::File);
-                    ui.strong("Patch").on_hover_text(
-                        "Diff from a dropped / supplied patch file (no branches to compare)",
-                    );
-                    ui.separator();
-                }
-                _ => {}
-            }
-            let files = self.diff.files.len();
-            ui.strong(format!(
-                "{files} changed file{} with",
-                if files == 1 { "" } else { "s" }
-            ));
-            ui.colored_label(
-                palette.success,
-                format!(
-                    "+{} addition{}",
-                    self.total_additions,
-                    if self.total_additions == 1 { "" } else { "s" }
-                ),
-            );
-            ui.strong("and");
-            ui.colored_label(
-                palette.error_fg,
-                format!(
-                    "-{} deletion{}",
-                    self.total_deletions,
-                    if self.total_deletions == 1 { "" } else { "s" }
-                ),
-            );
-            ui.separator();
             icon_label(ui, &palette, Icon::Search);
             let search_id = egui::Id::unique("diff_search_box");
             let response = ui
                 .add(
                     egui::TextEdit::singleline(&mut self.search_query)
                         .id(search_id)
-                        .desired_width(200.0)
+                        .desired_width(170.0)
                         .hint_text(format!(
                             "text to find ({})",
                             self.shortcuts.chip_label(ShortcutAction::Find)
@@ -4718,13 +4619,88 @@ impl DiffViewerApp {
                     self.jump_to_search_match(1);
                 }
             }
+            dropdown(
+                ui,
+                &palette,
+                DropdownConfig::new(150.0)
+                    .height(32.0)
+                    .leading_icon(self.mode.icon())
+                    .checkmark(true),
+                self.mode.label(),
+                "Provider: where the branches come from (Local, GitHub, GitLab, Azure DevOps)",
+                &SourceMode::ALL.map(|mode| (mode, mode.label(), mode.tooltip())),
+                &mut self.mode,
+            );
+            if icon_only_button(ui, &palette, Icon::Gear, self.settings_open)
+                .on_hover_text(format!(
+                    "Settings: appearance, diff, shortcuts ({})",
+                    self.shortcuts.chip_label(ShortcutAction::OpenSettings)
+                ))
+                .clicked()
+            {
+                self.settings_open = true;
+            }
+        });
+        if enter_compare {
+            // Enter in a provider field compares; run_* validation
+            // reports exactly what is missing when incomplete.
+            self.run_current_compare(&ctx);
+        }
+        // Diff bar (GitHub "Files changed" style): sample/patch
+        // chip when relevant, summary and search. (File diff mode
+        // lives only in Options > File diff mode, not duplicated
+        // here. No Load sample control: the sample is only the
+        // internal first-launch diff.) View mode, whitespace and context
+        // live in Settings (gear / Ctrl+,), not duplicated here;
+        // u/s still switch the view.
+        ui.horizontal_wrapped(|ui| {
+            match self.origin {
+                DiffOrigin::Sample => {
+                    icon_label(ui, &palette, Icon::Sample);
+                    ui.strong("Sample").on_hover_text(
+                        "Built-in sample diff \u{2014} pick a provider above and Compare, \
+                         or drag & drop a .patch file",
+                    );
+                    ui.separator();
+                }
+                DiffOrigin::Patch => {
+                    icon_label(ui, &palette, Icon::File);
+                    ui.strong("Patch").on_hover_text(
+                        "Diff from a dropped / supplied patch file (no branches to compare)",
+                    );
+                    ui.separator();
+                }
+                _ => {}
+            }
+            let files = self.diff.files.len();
+            ui.strong(format!(
+                "{files} changed file{} with",
+                if files == 1 { "" } else { "s" }
+            ));
+            ui.colored_label(
+                palette.success,
+                format!(
+                    "+{} addition{}",
+                    self.total_additions,
+                    if self.total_additions == 1 { "" } else { "s" }
+                ),
+            );
+            ui.strong("and");
+            ui.colored_label(
+                palette.error_fg,
+                format!(
+                    "-{} deletion{}",
+                    self.total_deletions,
+                    if self.total_deletions == 1 { "" } else { "s" }
+                ),
+            );
         });
         if let Some(error) = self.error.clone() {
             egui::Frame::new()
                 .fill(palette.error_bg)
                 .stroke(Stroke::new(1.0, palette.error_fg))
                 .inner_margin(Margin::symmetric(10, 8))
-                .corner_radius(6)
+                .corner_radius(10)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         icon_label_colored(ui, Icon::Warning, palette.error_fg);
@@ -4881,7 +4857,7 @@ impl DiffViewerApp {
                 egui::Frame::new()
                     .fill(palette.bg)
                     .stroke(Stroke::new(1.0, palette.border))
-                    .corner_radius(6)
+                    .corner_radius(10)
                     .inner_margin(Margin::symmetric(16, 14)),
             )
             .show(ctx, |ui| {
@@ -5040,7 +5016,7 @@ impl DiffViewerApp {
                                     palette.bg
                                 },
                             ))
-                            .corner_radius(6)
+                            .corner_radius(10)
                             .inner_margin(Margin::symmetric(8, 6))
                     };
                     ui.vertical(|ui| {
@@ -5483,7 +5459,7 @@ impl DiffViewerApp {
                             self.sidebar_collapsed = true;
                             self.persist_layout();
                         }
-                        let options = dropdown_field(ui, &palette, 112.0, 28.0, "Options", None)
+                        let options = dropdown_field(ui, &palette, 118.0, 32.0, "Options", None)
                             .on_hover_text(format!(
                                 "File options \u{2014} File view: {}; File diff mode: {}. \
                                  Choose Tree or Flat, or show all files / a single file",
@@ -5631,6 +5607,9 @@ impl DiffViewerApp {
             // panel header above the diff).
             ui.add(
                 egui::ProgressBar::new(viewed_count as f32 / total as f32)
+                    .fill(palette.accent)
+                    .desired_height(12.0)
+                    .corner_radius(6)
                     .text(format!("{viewed_count}/{total} files viewed")),
             )
             .on_hover_text(format!(
@@ -5647,8 +5626,11 @@ impl DiffViewerApp {
         // Options > File diff mode submenu above).
         let indices = self.visible_indices();
         if indices.is_empty() {
+            ui.vertical_centered(|ui| {
+                dinosaur_logo(ui, &palette, 56.0);
+                ui.add_space(6.0);
+            });
             ui.horizontal_wrapped(|ui| {
-                icon_label(ui, &palette, Icon::Files);
                 ui.colored_label(
                     palette.muted,
                     if total == 0 {
@@ -5870,7 +5852,8 @@ impl DiffViewerApp {
                                                     && self.nav_current.map(|n| n.0) == Some(idx)),
                                             text,
                                         )
-                                        .truncate(),
+                                        .truncate()
+                                        .corner_radius(16),
                                     )
                                     .on_hover_text(format!(
                                         "{status_word}: {path}\n{lines}\nClick to see only this file\u{2019}s changes"
@@ -5914,9 +5897,12 @@ impl DiffViewerApp {
             }
         });
         if self.commits.is_empty() {
-            ui.add_space(8.0);
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                dinosaur_logo(ui, &palette, 72.0);
+                ui.add_space(8.0);
+            });
             ui.horizontal_wrapped(|ui| {
-                icon_label(ui, &palette, Icon::Commit);
                 ui.colored_label(palette.muted, "No commits between base and head")
                     .on_hover_text(
                         "Run a comparison first; commits between base and head appear here",
@@ -6048,9 +6034,12 @@ impl DiffViewerApp {
         if visible.is_empty() {
             // Empty state with the actions that can fix it, each
             // icon + tooltip; no hint paragraph.
-            ui.add_space(12.0);
+            ui.add_space(24.0);
+            ui.vertical_centered(|ui| {
+                dinosaur_logo(ui, &palette, 72.0);
+                ui.add_space(8.0);
+            });
             ui.horizontal_wrapped(|ui| {
-                icon_label(ui, &palette, Icon::Files);
                 ui.colored_label(palette.muted, "No files to show");
                 if !self.filter.trim().is_empty()
                     && icon_button(ui, &palette, Icon::Close, "Clear filter", false)
@@ -8470,7 +8459,7 @@ impl eframe::App for DiffViewerApp {
         // cards, no mismatched gaps: the sidebar header strip and
         // the central Prev/Next strip align on the same baseline.
         egui::Panel::top("toolbar")
-            .show_separator_line(true)
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(palette.panel_bg)
@@ -8663,8 +8652,8 @@ enum Icon {
 
 fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     let c = rect.center();
-    let st = Stroke::new(2.0, color);
-    let (l, r, t, b) = (c.x - 7.0, c.x + 7.0, c.y - 7.0, c.y + 7.0);
+    let st = Stroke::new(2.2, color);
+    let (l, r, t, b) = (c.x - 8.0, c.x + 8.0, c.y - 8.0, c.y + 8.0);
     match icon {
         Icon::Diff => {
             for (i, w) in [12.0f32, 8.0, 10.0].iter().enumerate() {
@@ -8977,6 +8966,56 @@ fn draw_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
+/// Cute Diffosaur logo: a smiling green dinosaur in a rounded
+/// green tile, painter-drawn (no emoji/image asset), used in the
+/// top bar and the empty states.
+fn dinosaur_logo(ui: &mut egui::Ui, palette: &Palette, size: f32) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, size * 0.28, palette.primary_bg);
+    let u = size / 34.0;
+    let at = |x: f32, y: f32| Pos2::new(rect.min.x + x * u, rect.min.y + y * u);
+    let body = Color32::from_rgb(126, 211, 33);
+    let dark = Color32::from_rgb(46, 125, 50);
+    // Tail + body + head as one soft silhouette.
+    painter.add(egui::Shape::Path(egui::epaint::PathShape {
+        points: vec![
+            at(4.0, 26.0),
+            at(10.0, 20.0),
+            at(12.0, 13.0),
+            at(16.0, 8.0),
+            at(23.0, 6.0),
+            at(29.0, 9.0),
+            at(29.0, 14.0),
+            at(24.0, 16.0),
+            at(25.0, 24.0),
+            at(27.0, 28.0),
+            at(20.0, 28.0),
+            at(19.0, 24.0),
+            at(14.0, 28.0),
+            at(8.0, 28.0),
+        ],
+        closed: true,
+        fill: body,
+        stroke: Stroke::NONE.into(),
+    }));
+    // Back spikes.
+    for (x, y) in [(13.0, 11.0), (17.0, 7.5), (21.0, 6.5)] {
+        painter.add(egui::Shape::convex_polygon(
+            vec![at(x - 2.0, y + 2.0), at(x, y - 2.5), at(x + 2.5, y + 2.0)],
+            dark,
+            Stroke::NONE,
+        ));
+    }
+    // Belly, eye, cheek, smile.
+    painter.circle_filled(at(19.0, 22.0), 4.5 * u, Color32::from_rgb(220, 252, 190));
+    painter.circle_filled(at(24.5, 11.0), 1.8 * u, Color32::WHITE);
+    painter.circle_filled(at(25.0, 11.0), 1.0 * u, Color32::from_rgb(27, 67, 50));
+    painter.circle_filled(at(27.0, 14.0), 1.6 * u, Color32::from_rgb(255, 183, 197));
+    painter.line_segment([at(24.0, 14.5), at(27.5, 14.0)], Stroke::new(1.4 * u, dark));
+    response.on_hover_text("Diffosaur")
+}
+
 /// Icon + label button (GitHub style), optionally selected/highlighted.
 fn icon_button(
     ui: &mut egui::Ui,
@@ -9018,7 +9057,7 @@ fn theme_button(
     };
     painter.rect(
         rect,
-        6.0,
+        10.0,
         fill,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
@@ -9194,7 +9233,7 @@ fn settings_nav_button(
     };
     painter.rect(
         rect,
-        6.0,
+        10.0,
         fill,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
@@ -9302,9 +9341,9 @@ fn dropdown_item(
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 34.0), Sense::click());
     let painter = ui.painter_at(rect);
     if selected {
-        painter.rect_filled(rect, 6.0, palette.selection_bg);
+        painter.rect_filled(rect, 10.0, palette.selection_bg);
     } else if response.hovered() {
-        painter.rect_filled(rect, 6.0, palette.border);
+        painter.rect_filled(rect, 10.0, palette.border);
     }
     if response.has_focus() {
         painter.rect_stroke(
@@ -9380,7 +9419,7 @@ fn dropdown_field(
     } else {
         palette.panel_bg
     };
-    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_filled(rect, 10.0, fill);
     // Subtle right-side segment with a divider, holding the
     // chevron at the right edge of the field.
     let segment_width = 34.0;
@@ -9389,9 +9428,9 @@ fn dropdown_field(
         segment,
         egui::CornerRadius {
             nw: 0,
-            ne: 6,
+            ne: 10,
             sw: 0,
-            se: 6,
+            se: 10,
         },
         blend_color(
             palette.panel_bg,
@@ -9436,7 +9475,7 @@ fn dropdown_field(
             &painter,
             Rect::from_center_size(
                 Pos2::new(rect.min.x + 18.0, rect.center().y),
-                Vec2::splat(16.0),
+                Vec2::splat(18.0),
             ),
             icon,
             palette.text,
@@ -9529,7 +9568,7 @@ fn icon_button_full(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 28.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 32.0), sense);
     let painter = ui.painter_at(rect);
     let (fill, fg, border) = if !enabled {
         (palette.panel_bg, palette.muted, palette.border)
@@ -9552,7 +9591,7 @@ fn icon_button_full(
     };
     painter.rect(
         rect,
-        6.0,
+        10.0,
         fill,
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
@@ -9570,7 +9609,7 @@ fn icon_button_full(
         &painter,
         Rect::from_center_size(
             Pos2::new(rect.min.x + 15.0, rect.center().y),
-            Vec2::splat(16.0),
+            Vec2::splat(18.0),
         ),
         icon,
         fg,
@@ -9792,7 +9831,7 @@ fn icon_only_button_enabled(
     } else {
         Sense::hover()
     };
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(32.0, 28.0), sense);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(36.0, 32.0), sense);
     let painter = ui.painter_at(rect);
     let (fill, fg) = if !enabled {
         (palette.panel_bg, palette.muted)
@@ -9805,7 +9844,7 @@ fn icon_only_button_enabled(
     };
     painter.rect(
         rect,
-        6.0,
+        10.0,
         fill,
         Stroke::new(1.0, palette.border),
         egui::StrokeKind::Inside,
@@ -9820,7 +9859,7 @@ fn icon_only_button_enabled(
     }
     draw_icon(
         &painter,
-        Rect::from_center_size(rect.center(), Vec2::splat(16.0)),
+        Rect::from_center_size(rect.center(), Vec2::splat(18.0)),
         icon,
         fg,
     );
@@ -9852,16 +9891,16 @@ fn dropdown_toggle_button(
     } else {
         palette.panel_bg
     };
-    painter.rect_filled(rect, 6.0, fill);
+    painter.rect_filled(rect, 10.0, fill);
     let segment_width = 30.0;
     let segment = Rect::from_min_max(Pos2::new(rect.max.x - segment_width, rect.min.y), rect.max);
     painter.rect_filled(
         segment,
         egui::CornerRadius {
             nw: 0,
-            ne: 6,
+            ne: 10,
             sw: 0,
-            se: 6,
+            se: 10,
         },
         blend_color(
             palette.panel_bg,
@@ -9898,7 +9937,7 @@ fn dropdown_toggle_button(
         &painter,
         Rect::from_center_size(
             Pos2::new(rect.min.x + 14.0, rect.center().y),
-            Vec2::splat(16.0),
+            Vec2::splat(18.0),
         ),
         icon,
         fg,
@@ -10026,7 +10065,7 @@ fn shortcut_chip(
     };
     painter.rect(
         rect,
-        6.0,
+        10.0,
         fill,
         Stroke::new(
             1.0,
@@ -10072,7 +10111,7 @@ fn swap_button(ui: &mut egui::Ui, enabled: bool, palette: &Palette) -> egui::Res
     // branch names next to it, in both light and dark themes.
     painter.rect(
         rect,
-        6.0,
+        10.0,
         if enabled && response.hovered() {
             palette.border
         } else {
@@ -10375,7 +10414,7 @@ fn panel_branch_headers_ui(
             &painter,
             Rect::from_center_size(
                 Pos2::new(panel.min.x + 18.0, panel.center().y),
-                Vec2::splat(16.0),
+                Vec2::splat(18.0),
             ),
             Icon::Branch,
             palette.muted,
@@ -10402,7 +10441,7 @@ fn chevron_button(ui: &mut egui::Ui, collapsed: bool, palette: &Palette) -> egui
     let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
     let painter = ui.painter_at(rect);
     if response.hovered() {
-        painter.rect_filled(rect, 6.0, palette.border);
+        painter.rect_filled(rect, 10.0, palette.border);
     }
     if response.has_focus() {
         painter.rect_stroke(
@@ -10440,7 +10479,7 @@ fn eye_button(ui: &mut egui::Ui, viewed: bool, palette: &Palette) -> egui::Respo
     let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 28.0), Sense::click());
     let painter = ui.painter_at(rect);
     if response.hovered() {
-        painter.rect_filled(rect, 6.0, palette.border);
+        painter.rect_filled(rect, 10.0, palette.border);
     }
     if response.has_focus() {
         painter.rect_stroke(
